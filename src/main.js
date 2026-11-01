@@ -4239,8 +4239,20 @@ document.addEventListener("mousemove", (e) => {
         if (corner.includes("e")) { w = wbResizeState.origW + dx; }
         if (corner.includes("n")) { y = wbResizeState.origY + dy; h = wbResizeState.origH - dy; }
         if (corner.includes("s")) { h = wbResizeState.origH + dy; }
-        if (w < WB_MIN_SHAPE_SIZE) { if (corner.includes("w")) x = wbResizeState.origX + wbResizeState.origW - WB_MIN_SHAPE_SIZE; w = WB_MIN_SHAPE_SIZE; }
-        if (h < WB_MIN_SHAPE_SIZE) { if (corner.includes("n")) y = wbResizeState.origY + wbResizeState.origH - WB_MIN_SHAPE_SIZE; h = WB_MIN_SHAPE_SIZE; }
+        const { origX, origY, origW, origH } = wbResizeState;
+        if (!(e.ctrlKey || e.metaKey) && origW > 0 && origH > 0) {
+          // Default: keep the aspect ratio, following whichever axis the
+          // cursor has pulled further (so it grows/shrinks the way you'd
+          // expect from either direction). Ctrl/Cmd frees it.
+          const minScale = Math.max(WB_MIN_SHAPE_SIZE / origW, WB_MIN_SHAPE_SIZE / origH);
+          const scale = Math.max(minScale, Math.max(w / origW, h / origH));
+          w = origW * scale; h = origH * scale;
+          // Anchor the opposite corner.
+          x = corner.includes("w") ? origX + origW - w : origX;
+          y = corner.includes("n") ? origY + origH - h : origY;
+        }
+        if (w < WB_MIN_SHAPE_SIZE) { if (corner.includes("w")) x = origX + origW - WB_MIN_SHAPE_SIZE; w = WB_MIN_SHAPE_SIZE; }
+        if (h < WB_MIN_SHAPE_SIZE) { if (corner.includes("n")) y = origY + origH - WB_MIN_SHAPE_SIZE; h = WB_MIN_SHAPE_SIZE; }
         shape.x = x; shape.y = y; shape.width = w; shape.height = h;
       }
       // Pin preview for a connector end being dragged over a shape.
