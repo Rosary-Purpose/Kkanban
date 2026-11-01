@@ -8311,6 +8311,12 @@ function renderCalendarView() {
     }
     container.appendChild(cell);
   }
+  // Pad to a full 6 weeks so every month's grid is the same height.
+  for (let i = startOffset + daysInMonth; i < 42; i++) {
+    const empty = document.createElement("div");
+    empty.className = "calendar-cell calendar-cell-empty";
+    container.appendChild(empty);
+  }
 
   // Deadline links fade out when there's nothing further in that direction.
   const anchor = calendarSelectedKey || todayKey;
