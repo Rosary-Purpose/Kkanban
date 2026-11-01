@@ -4240,10 +4240,10 @@ document.addEventListener("mousemove", (e) => {
         if (corner.includes("n")) { y = wbResizeState.origY + dy; h = wbResizeState.origH - dy; }
         if (corner.includes("s")) { h = wbResizeState.origH + dy; }
         const { origX, origY, origW, origH } = wbResizeState;
-        if (!(e.ctrlKey || e.metaKey) && origW > 0 && origH > 0) {
+        if (!e.shiftKey && origW > 0 && origH > 0) {
           // Default: keep the aspect ratio, following whichever axis the
           // cursor has pulled further (so it grows/shrinks the way you'd
-          // expect from either direction). Ctrl/Cmd frees it.
+          // expect from either direction). Shift frees it.
           const minScale = Math.max(WB_MIN_SHAPE_SIZE / origW, WB_MIN_SHAPE_SIZE / origH);
           const scale = Math.max(minScale, Math.max(w / origW, h / origH));
           w = origW * scale; h = origH * scale;
