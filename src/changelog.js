@@ -8,6 +8,7 @@
 export const CHANGELOG = [
   {
     version: "1.2.0",
+    date: "2026-11-01",
     title: "Refinements & fixes",
     items: [
       "Whiteboard export to PNG / SVG",
