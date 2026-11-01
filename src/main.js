@@ -5547,6 +5547,19 @@ document.querySelectorAll("#settings-modal .settings-more > summary").forEach((s
   });
 });
 
+// ----- Keyboard shortcuts list (Settings button, or "?") -----
+const shortcutsOverlay = document.getElementById("shortcuts-overlay");
+function openShortcutsPanel() { shortcutsOverlay.classList.remove("hidden"); }
+function closeShortcutsPanel() { shortcutsOverlay.classList.add("hidden"); }
+document.getElementById("shortcuts-btn").addEventListener("click", openShortcutsPanel);
+document.getElementById("shortcuts-close").addEventListener("click", closeShortcutsPanel);
+shortcutsOverlay.addEventListener("click", (e) => { if (e.target === shortcutsOverlay) closeShortcutsPanel(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || isTypingInField()) return;
+  e.preventDefault();
+  openShortcutsPanel();
+});
+
 // ----- Version history (Settings header badge) -----
 const changelogOverlay = document.getElementById("changelog-overlay");
 function formatChangelogDate(iso) {
@@ -6610,7 +6623,10 @@ function buildCardEl(columnId, card) {
   // originally so dragging the custom scrollbar thumb wouldn't also start
   // a card drag - which as a side effect means openDetailModal's own
   // trigger (the drag mouseup path) never fires from in here either.
-  const checklistPreviewHtml = totalCount
+  // Quick-add (the card's "Add checklist item +" hover button) shows the
+  // preview even on a card with no items yet, with an input row at the end.
+  const quickAdding = quickAddCardId === card.id;
+  const checklistPreviewHtml = totalCount || quickAdding
     ? `<div class="card-checklist-preview">
         <div class="card-checklist-scroll">${(card.checklist || [])
           .map((item, idx) => `
@@ -6619,7 +6635,11 @@ function buildCardEl(columnId, card) {
               <span class="card-checklist-preview-text">${escapeHtml(item.text)}</span>
             </div>
           `)
-          .join("")}</div>
+          .join("")}${quickAdding ? `
+            <div class="card-checklist-preview-item card-quick-add-row">
+              <span class="card-quick-add-check"></span>
+              <input type="text" class="card-quick-add-input" placeholder="Checklist item" aria-label="New checklist item" />
+            </div>` : ""}</div>
         <div class="card-checklist-thumb-track"><div class="card-checklist-thumb"></div></div>
       </div>`
     : "";
@@ -6638,7 +6658,14 @@ function buildCardEl(columnId, card) {
     </div>
     ${completeCornerBadge}
     <button class="delete-btn">×</button>
+    <button type="button" class="card-quick-add-btn">Add checklist item +</button>
   `;
+
+  el.querySelector(".card-quick-add-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    startCardQuickAdd(columnId, card.id);
+  });
+  if (quickAdding) wireCardQuickAddInput(el, columnId, card);
 
   el.querySelectorAll(".card-checklist-preview-check").forEach((cb) => {
     cb.addEventListener("click", (e) => e.stopPropagation());
@@ -7317,6 +7344,66 @@ document.addEventListener("keydown", (e) => {
   searchInput.focus();
   searchInput.select();
 });
+
+// ----- Quick checklist add (card hover button) -----
+// Which card currently has its "Checklist item" input open (one at a time).
+let quickAddCardId = null;
+
+function startCardQuickAdd(columnId, cardId) {
+  const prev = quickAddCardId;
+  quickAddCardId = cardId;
+  if (prev && prev !== cardId) {
+    const prevCol = board.columns.find((c) => c.cards.some((x) => x.id === prev));
+    if (prevCol) patchCard(prevCol.id, prev);
+  }
+  patchCard(columnId, cardId);
+}
+function closeCardQuickAdd(columnId, cardId) {
+  if (quickAddCardId !== cardId) return;
+  quickAddCardId = null;
+  patchCard(columnId, cardId);
+}
+function wireCardQuickAddInput(el, columnId, card) {
+  const input = el.querySelector(".card-quick-add-input");
+  if (!input) return;
+  // Runs once the rebuilt card is in the DOM (patchCard swaps it in after
+  // buildCardEl returns): scroll the preview to the input and focus it.
+  requestAnimationFrame(() => {
+    const scrollEl = el.querySelector(".card-checklist-scroll");
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    input.focus();
+  });
+  input.addEventListener("click", (e) => e.stopPropagation());
+  let closing = false;
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      if (!Array.isArray(card.checklist)) card.checklist = [];
+      card.checklist.push({ id: crypto.randomUUID(), text, done: false });
+      saveBoard();
+      // Rebuild with the input still open (quickAddCardId unchanged), ready
+      // for the next item.
+      patchCard(columnId, card.id);
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      closing = true;
+      closeCardQuickAdd(columnId, card.id);
+    }
+  });
+  // Clicking away closes it - deferred a tick so a rebuild from Enter (which
+  // also blurs this input as it's replaced) isn't mistaken for leaving.
+  input.addEventListener("blur", () => {
+    if (closing) return;
+    setTimeout(() => {
+      if (quickAddCardId !== card.id) return;
+      const active = document.activeElement;
+      if (active && active.classList.contains("card-quick-add-input")) return;
+      closeCardQuickAdd(columnId, card.id);
+    }, 0);
+  });
+}
 
 // ----- Inline "Add Card" -----
 
@@ -8215,6 +8302,7 @@ document.addEventListener("keydown", (e) => {
   const confirmOverlay = document.getElementById("confirm-overlay");
   if (confirmOverlay) confirmOverlay.remove();
   if (!changelogOverlay.classList.contains("hidden")) { closeChangelogPanel(); return; }
+  if (!shortcutsOverlay.classList.contains("hidden")) { closeShortcutsPanel(); return; }
   if (popoverOpen || e.defaultPrevented) return;
   if (editingCard && !detailOverlay.classList.contains("hidden")) saveAndCloseDetail();
 });
@@ -8722,6 +8810,8 @@ document.getElementById("upcoming-close").addEventListener("click", toggleUpcomi
 
 function onCardMouseDown(e, columnId, card, cardEl) {
   if (e.button !== 0) return;
+  // The quick-add button/input are their own controls - no drag, no open.
+  if (e.target.closest(".card-quick-add-btn, .card-quick-add-row")) return;
   if (e.target.closest(".delete-btn")) return;
   if (e.target.closest(".title-emoji")) return;
   // Only the checkbox itself opts out of drag/open - this used to bail on

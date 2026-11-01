@@ -10,6 +10,9 @@ export const CHANGELOG = [
     version: "1.3.0",
     title: "In progress",
     items: [
+      "Hover a card for \"Add checklist item +\" to add checklist items without opening it",
+      "Keyboard shortcuts list (Settings, or press ?)",
+      "Checklist add box placeholder now reads \"Checklist item\"",
       "Fix: Undo for a deleted card or column did nothing if its board was archived in the meantime",
     ],
   },
