@@ -8,7 +8,8 @@
 export const CHANGELOG = [
   {
     version: "1.3.0",
-    title: "In progress",
+    date: "2026-11-01",
+    title: "Quick checklist add & shortcuts",
     items: [
       "Hover a card for \"Add checklist item +\" to add checklist items without opening it",
       "Keyboard shortcuts list (Settings, or press ?)",
