@@ -137,6 +137,46 @@ function emojiHtml(emoji) {
   return escapeHtml(emoji);
 }
 
+// ----- Complete column icon -----
+// The small marker after the Complete column's title. A fixed pool picked
+// for "finished" (not the full emoji picker), shown 4 across in this order.
+// The two drawn ones are SVG like REPEAT_ICON_SVG, so they take the theme's
+// color and never clash with a column's own emoji.
+const FINISH_ICON_FLAG_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-2 3 2 3H3.5"/></svg>`;
+const FINISH_ICON_CHECK_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M5.2 8.2l1.9 1.9 3.7-4"/></svg>`;
+const FINISH_ICONS = [
+  { id: "drawn-flag", name: "Drawn flag", svg: FINISH_ICON_FLAG_SVG },
+  { id: "drawn-check", name: "Drawn check", svg: FINISH_ICON_CHECK_SVG },
+  { id: "complete-tag", name: "Complete tag", tag: true },
+  { id: "check", name: "Check mark", emoji: "✅" },
+  { id: "party", name: "Party popper", emoji: "🎉" },
+  { id: "target", name: "Target", emoji: "🎯" },
+  { id: "trophy", name: "Trophy", emoji: "🏆" },
+  { id: "medal", name: "Medal", emoji: "🏅" },
+  { id: "checkered-flag", name: "Checkered flag", emoji: "🏁" },
+  { id: "star", name: "Star", emoji: "⭐" },
+  { id: "inbox", name: "Inbox tray", emoji: "📥" },
+  { id: "end", name: "End", emoji: "🔚" },
+];
+const DEFAULT_FINISH_ICON = "drawn-flag";
+function getFinishIcon(id) {
+  return FINISH_ICONS.find((i) => i.id === id) || FINISH_ICONS[0];
+}
+// The icon as it sits in a column header / the picker.
+function finishIconHtml(id) {
+  const icon = getFinishIcon(id);
+  if (icon.svg) return `<span class="finish-icon finish-icon-svg">${icon.svg}</span>`;
+  if (icon.tag) return `<span class="finish-icon finish-icon-tag">✓ Complete</span>`;
+  return `<span class="finish-icon finish-icon-emoji">${emojiHtml(icon.emoji)}</span>`;
+}
+// Small version for the front of a menu row.
+function finishIconMenuHtml(id) {
+  const icon = getFinishIcon(id);
+  if (icon.svg) return `<span class="finish-icon-svg menu-finish-icon">${icon.svg}</span>`;
+  if (icon.tag) return `<span class="menu-finish-icon">✓</span>`;
+  return `<span class="menu-finish-icon">${emojiHtml(icon.emoji)}</span>`;
+}
+
 const boardEl = document.getElementById("board");
 const boardTitleEl = document.getElementById("board-title");
 const searchInput = document.getElementById("search-input");
@@ -529,6 +569,7 @@ function updateDetailDueTimeVisibility() {
   syncDueAlarmHint(document.getElementById("detail-alarm-hint"), showTime);
 }
 const detailCompleteBtn = document.getElementById("detail-complete-btn");
+const detailCompleteMoreBtn = document.getElementById("detail-complete-more");
 const commentsListEl = document.getElementById("comments-list");
 const commentInput = document.getElementById("comment-input");
 
@@ -814,6 +855,7 @@ function normalizeCardDefaults(c) {
   if (!Array.isArray(c.comments)) c.comments = [];
   if (c.emoji === undefined) c.emoji = null;
   if (c.repeat === undefined) c.repeat = null;
+  if (c.completedAt === undefined) c.completedAt = null;
 }
 
 function normalizeBoard(b) {
@@ -828,6 +870,9 @@ function normalizeBoard(b) {
   if (b.dueDate === undefined) b.dueDate = null;
   if (b.hasDueTime === undefined) b.hasDueTime = false;
   if (b.emoji === undefined) b.emoji = null;
+  // null = pick automatically by column name, "none" = switched off.
+  if (b.finishColumnId === undefined) b.finishColumnId = null;
+  if (!FINISH_ICONS.some((i) => i.id === b.finishIcon)) b.finishIcon = DEFAULT_FINISH_ICON;
   if (!Array.isArray(b.whiteboards) || !b.whiteboards.length) {
     const wb = newWhiteboardPage("Page 1");
     b.whiteboards = [wb];
@@ -5522,6 +5567,7 @@ function openSettingsPanel() {
   document.getElementById("settings-overlay").classList.remove("hidden");
   renderAppearanceControls();
   renderNotificationSettings();
+  renderCompleteColumnSettings();
   const pathBox = document.getElementById("settings-data-path");
   pathBox.textContent = "Loading...";
   invoke("get_data_path")
@@ -5717,6 +5763,23 @@ document.getElementById("notif-master").addEventListener("change", (e) => {
 });
 document.getElementById("notif-due").addEventListener("change", (e) => { appData.dueAlarmsEnabled = e.target.checked; onNotificationSettingChanged(); });
 document.getElementById("notif-headsup").addEventListener("change", (e) => { appData.dueHeadsUpEnabled = e.target.checked; onNotificationSettingChanged(); });
+// Complete column auto-complete. Stored only once changed; unset = on.
+function renderCompleteColumnSettings() {
+  const on = document.getElementById("auto-complete-finish");
+  const back = document.getElementById("auto-uncomplete-leave");
+  on.checked = autoCompleteOn();
+  back.checked = appData.autoUncompleteOnLeave !== false;
+  back.disabled = !on.checked;
+}
+document.getElementById("auto-complete-finish").addEventListener("change", (e) => {
+  appData.autoCompleteOnFinish = e.target.checked;
+  renderCompleteColumnSettings();
+  saveBoard();
+});
+document.getElementById("auto-uncomplete-leave").addEventListener("change", (e) => {
+  appData.autoUncompleteOnLeave = e.target.checked;
+  saveBoard();
+});
 document.getElementById("notif-pomo").addEventListener("change", (e) => { appData.pomodoroNotificationsEnabled = e.target.checked; onNotificationSettingChanged(); });
 // A typed amount only sticks if it's a whole number of at least 1 and the
 // total stays within 30 days; anything else snaps back to the last valid
@@ -6397,10 +6460,186 @@ function computeCompletionStats() {
   return { totalDone, totalAll, byColumn };
 }
 
+// ----- Complete column / completing cards -----
+// Every completion goes through here so completedAt always matches.
+// "Oct 30" (plus the year if it isn't this year), and a full version for
+// tooltips.
+function formatCompletedDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const opts = { month: "short", day: "numeric" };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return d.toLocaleDateString(undefined, opts);
+}
+function formatCompletedDateLong(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function setCardCompleted(card, value) {
+  card.completed = value;
+  card.completedAt = value ? new Date().toISOString() : null;
+}
+function stripEmojiText(text) {
+  return String(text || "").replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "").trim();
+}
+const FINISH_COLUMN_NAME_RE = /^(completed?|done|finish(ed)?)$/i;
+// The board's Complete column: the one picked from its ⋯ menu, otherwise
+// the first column named Completed/Complete/Done/Finished/Finish. None if
+// switched off, or if nothing matches.
+function getFinishColumn(b = board) {
+  if (!b || b.finishColumnId === "none") return null;
+  if (b.finishColumnId) {
+    const picked = b.columns.find((c) => c.id === b.finishColumnId);
+    if (picked) return picked;
+  }
+  return b.columns.find((c) => FINISH_COLUMN_NAME_RE.test(stripEmojiText(c.title))) || null;
+}
+function autoCompleteOn() { return appData.autoCompleteOnFinish !== false; }
+function autoUncompleteOn() { return autoCompleteOn() && appData.autoUncompleteOnLeave !== false; }
+// "Complete → <column>" choices for a card: the next column (unless that
+// is the Complete column, which has its own row) and the Complete column.
+// None for a completed card or one already in the Complete column.
+function completeMoveTargets(columnId, card) {
+  const col = getColumn(columnId);
+  if (!col || card.completed) return [];
+  const finish = getFinishColumn();
+  if (finish === col) return [];
+  const next = board.columns[board.columns.indexOf(col) + 1];
+  const targets = [];
+  if (next && next !== finish) targets.push({ kind: "next", col: next });
+  if (finish) targets.push({ kind: "finish", col: finish });
+  return targets;
+}
+function completeMoveLabel(target) {
+  return `Complete → ${target.col.emoji ? target.col.emoji + " " : ""}${target.col.title}`;
+}
+function completeMoveIconHtml(target) {
+  return target.kind === "finish" ? finishIconMenuHtml(board.finishIcon) : `<span class="menu-finish-icon">⏭️</span>`;
+}
+
+// Takes a card out of its column and puts it at the top of another, with
+// Undo restoring its spot, completion and repeat rule. `prepare` runs
+// in between (completing it, auto-complete...) and returns any spawned
+// repeat copy, which Undo removes again.
+function relocateCard(columnId, cardId, targetColumnId, prepare, message) {
+  const b = board;
+  const fromCol = getColumn(columnId);
+  const toCol = getColumn(targetColumnId);
+  if (!fromCol || !toCol || fromCol === toCol) return;
+  const idx = fromCol.cards.findIndex((c) => c.id === cardId);
+  if (idx < 0) return;
+  const card = fromCol.cards[idx];
+  const before = { completed: card.completed, completedAt: card.completedAt, repeat: card.repeat };
+  const spawned = prepare(card, fromCol, toCol);
+  fromCol.cards.splice(fromCol.cards.indexOf(card), 1);
+  toCol.cards.unshift(card);
+  if (hoveredCardRef && hoveredCardRef.cardId === card.id) hoveredCardRef = null;
+  render();
+  saveBoard();
+  flashCard(card.id);
+  const nextNote = spawned ? ` · next one due ${formatDueDate(spawned.dueDate, spawned.hasDueTime)}` : "";
+  offerUndo(`${message(card, toCol)}${nextNote}`, () => {
+    b.columns.forEach((c) => { c.cards = c.cards.filter((x) => x !== card && x !== spawned); });
+    const home = b.columns.find((c) => c.id === fromCol.id) || b.columns[0];
+    if (home) home.cards.splice(Math.min(idx, home.cards.length), 0, card);
+    Object.assign(card, before);
+  }, b);
+}
+
+// Complete → next column / Complete column. A repeating card's next copy
+// stays in the original column.
+function completeAndMoveCard(columnId, cardId, targetColumnId) {
+  relocateCard(columnId, cardId, targetColumnId, (card, fromCol) => {
+    setCardCompleted(card, true);
+    return card.repeat && card.dueDate ? insertNextRepeat(fromCol, card) : null;
+  }, (card, toCol) => `Completed "${shortTitle(card)}" and moved it to ${toCol.title}`);
+}
+
+// Right-click > Move to column.
+function moveCardToColumn(columnId, cardId, targetColumnId) {
+  relocateCard(columnId, cardId, targetColumnId,
+    (card, fromCol, toCol) => {
+      const finish = getFinishColumn();
+      return applyAutoComplete(card, fromCol === finish, toCol === finish, fromCol);
+    },
+    (card, toCol) => `Moved "${shortTitle(card)}" to ${toCol.title}`);
+}
+
+// After a card changes column (drag, Move to column, Move to board):
+// moving into the Complete column completes it, moving out un-completes it
+// (each switchable in Settings). Returns the spawned repeat copy, if any.
+// The caller only calls this when the card actually changed column.
+function applyAutoComplete(card, fromIsFinish, toIsFinish, spawnInto) {
+  if (toIsFinish) {
+    if (card.completed || !autoCompleteOn()) return null;
+    setCardCompleted(card, true);
+    return card.repeat && card.dueDate && spawnInto ? insertNextRepeat(spawnInto, card) : null;
+  }
+  if (fromIsFinish && card.completed && autoUncompleteOn()) setCardCompleted(card, false);
+  return null;
+}
+
+// Column ⋯ > Archive completed cards / Archive all cards, with Undo.
+function archiveColumnCards(col, onlyCompleted) {
+  const b = board;
+  const taken = [];
+  col.cards.forEach((card, i) => { if (!onlyCompleted || card.completed) taken.push({ card, i }); });
+  if (!taken.length) return;
+  const at = new Date().toISOString();
+  const ids = new Set(taken.map((t) => t.card.id));
+  col.cards = col.cards.filter((c) => !ids.has(c.id));
+  taken.forEach(({ card }) => b.archivedCards.push({ ...card, archivedAt: at, originalColumnId: col.id, originalColumnTitle: col.title }));
+  render();
+  saveBoard();
+  offerUndo(`Archived ${taken.length} card${taken.length === 1 ? "" : "s"} from ${col.title}`, () => {
+    b.archivedCards = b.archivedCards.filter((c) => !ids.has(c.id));
+    const home = b.columns.find((c) => c.id === col.id);
+    if (!home) return;
+    taken.forEach(({ card, i }) => home.cards.splice(Math.min(i, home.cards.length), 0, card));
+  }, b);
+}
+
+function setFinishColumn(col, iconId) {
+  board.finishColumnId = col.id;
+  board.finishIcon = iconId;
+  render();
+  saveBoard();
+}
+
+// The 4-across icon grid, used as the "Set as Complete column" flyout and
+// as the menu that opens from clicking the header icon.
+function buildFinishIconGrid(selectedId, onPick) {
+  const wrap = document.createElement("div");
+  wrap.className = "finish-icon-picker";
+  wrap.innerHTML = `<div class="finish-icon-picker-title">Complete column icon</div><div class="finish-icon-grid">${FINISH_ICONS.map((icon) =>
+    `<button type="button" data-icon="${icon.id}" class="${icon.id === selectedId ? "selected" : ""}" title="${escapeHtml(icon.name)}${icon.id === DEFAULT_FINISH_ICON ? " (default)" : ""}">${finishIconHtml(icon.id)}</button>`
+  ).join("")}</div>`;
+  wrap.querySelectorAll("[data-icon]").forEach((btn) => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeMenu();
+    onPick(btn.dataset.icon);
+  }));
+  return wrap;
+}
+function openFinishIconMenu(x, y) {
+  closeMenu();
+  const menu = document.createElement("div");
+  menu.id = "context-menu";
+  menu.appendChild(buildFinishIconGrid(board.finishIcon, (id) => { board.finishIcon = id; render(); saveBoard(); }));
+  document.body.appendChild(menu);
+  menu.style.left = x + "px";
+  menu.style.top = y + "px";
+  const rect = menu.getBoundingClientRect();
+  if (rect.right > window.innerWidth) menu.style.left = window.innerWidth - rect.width - 10 + "px";
+  if (rect.bottom > window.innerHeight) menu.style.top = window.innerHeight - rect.height - 10 + "px";
+  setTimeout(() => document.addEventListener("click", closeMenu), 0);
+}
+
 function toggleCardComplete(columnId, cardId) {
   const card = findCard(cardId, columnId);
   if (!card) return;
-  card.completed = !card.completed;
+  setCardCompleted(card, !card.completed);
   if (card.completed && card.repeat && card.dueDate) {
     spawnNextRepeat(columnId, card);
     return;
@@ -6461,15 +6700,21 @@ function nextRepeatDate(dueDate, repeat) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}${time}`;
 }
-function spawnNextRepeat(columnId, card) {
-  const col = getColumn(columnId);
+// Adds the next copy of a repeating card to col (right below the card if
+// it's in there, otherwise at the top) and moves the repeat rule onto it.
+function insertNextRepeat(col, card) {
   const next = instantiateSnapshot(snapshotCard(card, board), board);
-  next.completed = false;
+  setCardCompleted(next, false);
   next.comments = [];
   (next.checklist || []).forEach((i) => { i.done = false; });
   next.dueDate = nextRepeatDate(card.dueDate, card.repeat);
   card.repeat = null;
-  col.cards.splice(col.cards.indexOf(card) + 1, 0, next);
+  const at = col.cards.indexOf(card);
+  col.cards.splice(at < 0 ? 0 : at + 1, 0, next);
+  return next;
+}
+function spawnNextRepeat(columnId, card) {
+  const next = insertNextRepeat(getColumn(columnId), card);
   render();
   saveBoard();
   flashCard(next.id);
@@ -6532,6 +6777,7 @@ function render() {
     if (child !== bg) child.remove();
   });
 
+  const finishColumn = getFinishColumn();
   board.columns.forEach((col) => {
     const colEl = document.createElement("div");
     colEl.className = "column";
@@ -6557,7 +6803,7 @@ function render() {
     header.innerHTML = `
       <span class="column-drag-handle" title="Drag to reorder">⠿</span>
       <div class="column-title-row">
-        <div class="column-title">${titleEmojiHtml(col.emoji)}<span class="title-text">${escapeHtml(col.title)}</span></div>
+        <div class="column-title">${titleEmojiHtml(col.emoji)}<span class="title-text">${escapeHtml(col.title)}</span>${col === finishColumn ? `<button type="button" class="finish-icon-btn" title="Complete column · click to change its icon">${finishIconHtml(board.finishIcon)}</button>` : ""}</div>
       </div>
       <button class="column-add-top-btn" title="Add card to top">+</button>
       <button class="column-menu-btn">⋯</button>
@@ -6589,6 +6835,12 @@ function render() {
     col.cards.forEach((card) => cardsContainer.appendChild(buildCardEl(col.id, card)));
 
     header.querySelector(".column-title").addEventListener("click", (e) => startEditColumnTitle(col, e.currentTarget));
+    const finishIconBtn = header.querySelector(".finish-icon-btn");
+    if (finishIconBtn) finishIconBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const r = finishIconBtn.getBoundingClientRect();
+      openFinishIconMenu(r.left, r.bottom + 6);
+    });
     wireTitleEmoji(header, () => col.emoji, (emoji) => { col.emoji = emoji; render(); saveBoard(); });
     header.querySelector(".column-add-top-btn").addEventListener("click", () => openInlineAdd(col.id, true));
     header.querySelector(".column-menu-btn").addEventListener("click", (e) => {
@@ -6596,6 +6848,24 @@ function render() {
       const rect = e.target.getBoundingClientRect();
       const items = [];
       if (cardClipboard) items.push({ label: `📋 Paste "${shortTitle(cardClipboard.card)}"`, onClick: () => pasteCard(col.id) });
+      if (getFinishColumn() !== col) {
+        items.push({
+          label: "Set as Complete column",
+          iconHtml: finishIconMenuHtml(DEFAULT_FINISH_ICON),
+          onClick: () => setFinishColumn(col, DEFAULT_FINISH_ICON),
+          customSubmenu: () => buildFinishIconGrid(DEFAULT_FINISH_ICON, (id) => setFinishColumn(col, id)),
+        });
+      } else {
+        items.push({
+          label: "Change icon",
+          iconHtml: finishIconMenuHtml(board.finishIcon),
+          customSubmenu: () => buildFinishIconGrid(board.finishIcon, (id) => { board.finishIcon = id; render(); saveBoard(); }),
+        });
+        items.push({ label: "🚫 Unset Complete column", onClick: () => { board.finishColumnId = "none"; render(); saveBoard(); } });
+      }
+      const completedCount = col.cards.filter((c) => c.completed).length;
+      if (completedCount) items.push({ label: `🗃️ Archive completed cards (${completedCount})`, onClick: () => archiveColumnCards(col, true) });
+      if (col.cards.length) items.push({ label: `🗃️ Archive all cards (${col.cards.length})`, onClick: () => archiveColumnCards(col, false) });
       items.push({ label: "🗑️ Delete Column", onClick: () => confirmDeleteColumn(col) });
       openMenu(rect.left, rect.bottom + 4, items);
     });
@@ -6669,8 +6939,12 @@ function buildCardEl(columnId, card) {
         .join("")}</div>`
     : "";
 
+  const finishCol = getFinishColumn();
+  const quickCompleteTitle = card.completed
+    ? "Mark as not complete"
+    : `Complete${finishCol && finishCol.id !== columnId ? ` (Shift+click: complete and move to ${finishCol.title})` : ""}`;
   const completeCornerBadge = card.completed && !card.dueDate
-    ? `<span class="card-complete-badge" title="Completed">✅</span>`
+    ? `<span class="card-complete-badge" title="Completed${card.completedAt ? " " + escapeHtml(formatCompletedDateLong(card.completedAt)) : ""}">✅</span>`
     : "";
 
   // The preview snippet is deliberately plain text, not the real rich HTML -
@@ -6727,12 +7001,19 @@ function buildCardEl(columnId, card) {
     </div>
     ${completeCornerBadge}
     <button class="delete-btn">×</button>
-    <button type="button" class="card-quick-add-btn">Add checklist item +</button>
+    <button type="button" class="card-quick-add-btn">${totalCount ? "+ Add to checklist" : "+ Add checklist item"}</button>
+    <button type="button" class="card-quick-complete-btn${card.completed ? " is-done" : ""}" title="${escapeHtml(quickCompleteTitle)}" aria-label="${card.completed ? "Mark as not complete" : "Complete"}">✓</button>
   `;
 
   el.querySelector(".card-quick-add-btn").addEventListener("click", (e) => {
     e.stopPropagation();
     startCardQuickAdd(columnId, card.id);
+  });
+  el.querySelector(".card-quick-complete-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const finish = getFinishColumn();
+    if (e.shiftKey && !card.completed && finish && finish.id !== columnId) completeAndMoveCard(columnId, card.id, finish.id);
+    else toggleCardComplete(columnId, card.id);
   });
   if (quickAdding) wireCardQuickAddInput(el, columnId, card);
 
@@ -6769,7 +7050,13 @@ function buildCardEl(columnId, card) {
   el.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
-      { label: card.completed ? "☑️ Mark as Uncomplete" : "✅ Mark as Complete", onClick: () => toggleCardComplete(columnId, card.id) },
+      { label: card.completed ? "☑️ Mark as Uncomplete" : "✅ Mark as Complete", hint: "C", onClick: () => toggleCardComplete(columnId, card.id) },
+      ...completeMoveTargets(columnId, card).map((t) => ({
+        label: completeMoveLabel(t),
+        iconHtml: completeMoveIconHtml(t),
+        hint: t.kind === "finish" ? "F" : "N",
+        onClick: () => completeAndMoveCard(columnId, card.id, t.col.id),
+      })),
       { label: "📅 Set Due Date", onClick: () => openDueDatePopover(columnId, card.id, e.clientX, e.clientY) },
       { label: "😎 Add Emoji", onClick: () => openEmojiPicker(e.clientX, e.clientY, card.emoji,
           (emoji) => { card.emoji = emoji; patchCard(columnId, card.id); saveBoard(); },
@@ -6783,6 +7070,10 @@ function buildCardEl(columnId, card) {
         pasteCard(columnId, col ? col.cards.findIndex((c) => c.id === card.id) + 1 : undefined);
       } }] : []),
       { label: "📑 Duplicate", onClick: () => duplicateCard(columnId, card.id) },
+      ...(board.columns.length > 1 ? [{ label: "↔️ Move to column", submenu: board.columns.filter((c) => c.id !== columnId).map((c) => ({
+        label: `${c.emoji ? c.emoji + " " : ""}${c.title}`,
+        onClick: () => moveCardToColumn(columnId, card.id, c.id),
+      })) }] : []),
       { label: "➡️ Move to board", submenu: buildSendToBoardSubmenu(columnId, card.id, "move", e.clientX, e.clientY) },
       { label: "📄 Copy to board", submenu: buildSendToBoardSubmenu(columnId, card.id, "copy", e.clientX, e.clientY) },
       { label: "🗃️ Archive", onClick: () => archiveCard(columnId, card.id) },
@@ -6912,10 +7203,13 @@ function openMenu(x, y, items) {
   menu.id = "context-menu";
   items.forEach((item) => {
     const btn = document.createElement("button");
-    if (item.submenu || item.labelPicker) {
+    if (item.submenu || item.labelPicker || item.customSubmenu) {
       // Hover-triggered flyout: a lightweight second-tier panel, no extra popups/clicks needed.
       btn.className = "has-submenu";
-      btn.innerHTML = `<span>${item.label}</span><span class="submenu-arrow">›</span>`;
+      btn.innerHTML = `<span>${item.iconHtml || ""}${item.label}</span><span class="submenu-arrow">›</span>`;
+      // A row can also do something when clicked (e.g. "Set as Complete
+      // column" with the default icon), on top of its flyout.
+      if (item.onClick) btn.addEventListener("click", (e) => { e.stopPropagation(); closeMenu(); item.onClick(); });
       let submenuEl = null;
       let hideTimer = null;
       // Pinned once a "keepMenuOpen" entry (e.g. a color submenu's
@@ -6943,7 +7237,10 @@ function openMenu(x, y, items) {
         if (submenuEl) return;
         submenuEl = document.createElement("div");
         submenuEl.id = "context-submenu";
-        if (item.submenu) {
+        if (item.customSubmenu) {
+          submenuEl.classList.add("context-submenu-custom");
+          submenuEl.appendChild(item.customSubmenu());
+        } else if (item.submenu) {
           item.submenu.forEach((sub) => {
             const sbtn = document.createElement("button");
             if (sub.swatch) {
@@ -6992,6 +7289,11 @@ function openMenu(x, y, items) {
         const swatchSpan = `<span class="submenu-swatch${item.customSwatch ? " submenu-swatch-custom" : ""}" style="background:${item.swatch}"></span>`;
         btn.innerHTML = item.hideLabel ? swatchSpan : `${swatchSpan}<span>${escapeHtml(item.label)}</span>`;
         if (item.hideLabel) btn.title = item.label;
+      } else if (item.iconHtml || item.hint) {
+        // Optional leading icon (HTML, e.g. a drawn SVG) and a faint
+        // keyboard-shortcut letter on the right.
+        btn.classList.add("has-hint");
+        btn.innerHTML = `<span>${item.iconHtml || ""}${escapeHtml(item.label)}</span>${item.hint ? `<span class="menu-key-hint">${escapeHtml(item.hint)}</span>` : ""}`;
       } else {
         btn.textContent = item.label;
       }
@@ -7341,12 +7643,22 @@ function sendCardToBoard(columnId, cardId, dstBoard, dstColumnId, mode) {
   const idx = col.cards.findIndex((c) => c.id === cardId);
   if (idx < 0) return;
   const card = col.cards[idx];
-  dstCol.cards.push(instantiateSnapshot(snapshotCard(card, board), dstBoard, mode === "move"));
-  if (mode === "move") col.cards.splice(idx, 1);
+  // Auto-complete uses each board's own Complete column. A moved repeating
+  // card leaves its next copy here; a copy just drops the repeat rule.
+  const fromIsFinish = col === getFinishColumn(board);
+  const toIsFinish = dstCol === getFinishColumn(dstBoard);
+  const willComplete = toIsFinish && !card.completed && autoCompleteOn();
+  const spawned = willComplete && mode === "move" && card.repeat && card.dueDate ? insertNextRepeat(col, card) : null;
+  const sent = instantiateSnapshot(snapshotCard(card, board), dstBoard, mode === "move");
+  if (willComplete) sent.repeat = null;
+  applyAutoComplete(sent, fromIsFinish, toIsFinish, null);
+  dstCol.cards.push(sent);
+  if (mode === "move") col.cards.splice(col.cards.indexOf(card), 1);
   render();
   saveBoard();
   const where = `${dstBoard.name} › ${dstCol.title}`;
-  showToast(`${mode === "move" ? "Moved" : "Copied"} "${shortTitle(card)}" to ${where}`, {
+  const nextNote = spawned ? ` · next one due ${formatDueDate(spawned.dueDate, spawned.hasDueTime)}` : "";
+  showToast(`${mode === "move" ? "Moved" : "Copied"} "${shortTitle(card)}" to ${where}${nextNote}`, {
     actionLabel: "Go to board",
     onAction: () => switchBoard(dstBoard.id),
     duration: 6000,
@@ -7402,6 +7714,33 @@ document.addEventListener("keydown", (e) => {
       pasteCard(getColumn(hoveredColumnId) ? hoveredColumnId : board.columns[0].id);
     }
   }
+});
+
+// Single-letter shortcuts for the card under the mouse: C complete (or
+// un-complete), N complete → next column, F complete → Complete column,
+// E open it. Same conditions as Ctrl+C above.
+function findCardAnywhere(cardId) {
+  for (const col of board.columns) {
+    const card = col.cards.find((c) => c.id === cardId);
+    if (card) return { col, card };
+  }
+  return null;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
+  const key = e.key.toLowerCase();
+  if (!["c", "n", "f", "e"].includes(key)) return;
+  if (!hoveredCardRef || whiteboardActive || isTypingInField() || anyOverlayOpen()) return;
+  if (document.getElementById("context-menu")) return;
+  const found = findCardAnywhere(hoveredCardRef.cardId);
+  if (!found) return;
+  e.preventDefault();
+  const { col, card } = found;
+  if (key === "c") { toggleCardComplete(col.id, card.id); return; }
+  if (key === "e") { openDetailModal(col.id, card); return; }
+  if (card.completed) return;
+  const target = key === "f" ? getFinishColumn() : board.columns[board.columns.indexOf(col) + 1];
+  if (target && target !== col) completeAndMoveCard(col.id, card.id, target.id);
 });
 
 // Ctrl+F jumps to the board search box (the webview has no find bar of
@@ -7567,14 +7906,22 @@ function cancelInlineAdd() {
 
 // ----- Card detail modal -----
 
+// Shows when the card was completed (cards completed before 1.4 have no
+// date and just say "Completed"). The ▾ beside it, for Complete → next /
+// Complete column, only shows while there's somewhere to send the card.
 function renderDetailCompleteBtn(card) {
   if (card.completed) {
     detailCompleteBtn.className = "is-completed";
-    detailCompleteBtn.innerHTML = `<span class="label-default">Completed${card.dueDate ? " " + formatDueDate(card.dueDate, card.hasDueTime) : ""}</span><span class="label-hover">Mark as Uncomplete</span>`;
+    detailCompleteBtn.title = card.completedAt ? `Completed ${formatCompletedDateLong(card.completedAt)}` : "";
+    detailCompleteBtn.innerHTML = `<span class="label-default">Completed${card.completedAt ? " " + escapeHtml(formatCompletedDate(card.completedAt)) : ""}</span><span class="label-hover">Mark as Uncomplete</span>`;
   } else {
     detailCompleteBtn.className = "";
+    detailCompleteBtn.title = "";
     detailCompleteBtn.textContent = "Mark as Complete";
   }
+  const hasMoves = !!editingCard && completeMoveTargets(editingCard.status, card).length > 0;
+  detailCompleteMoreBtn.classList.toggle("hidden", !hasMoves);
+  detailCompleteBtn.classList.toggle("has-more", hasMoves);
 }
 
 function openDetailModal(columnId, card) {
@@ -7707,6 +8054,30 @@ detailCompleteBtn.addEventListener("click", () => {
     // would spawn a duplicate "next" card.
     setDetailRepeat(card.repeat || null);
   }
+});
+
+// The ▾ half of the complete button: Complete → next column / Complete
+// column. Picking one saves and closes the card window, then moves it.
+let completeMoreMenuWasOpen = false;
+detailCompleteMoreBtn.addEventListener("mousedown", () => { completeMoreMenuWasOpen = !!document.getElementById("context-menu"); });
+detailCompleteMoreBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (completeMoreMenuWasOpen) { closeMenu(); return; }
+  if (!editingCard) return;
+  const columnId = editingCard.status;
+  const card = findCard(editingCard.id, columnId);
+  if (!card) return;
+  const rect = detailCompleteMoreBtn.getBoundingClientRect();
+  openMenu(rect.left, rect.bottom + 4, completeMoveTargets(columnId, card).map((t) => ({
+    label: completeMoveLabel(t),
+    iconHtml: completeMoveIconHtml(t),
+    hint: t.kind === "finish" ? "F" : "N",
+    onClick: () => { saveAndCloseDetail(); completeAndMoveCard(columnId, card.id, t.col.id); },
+  })));
+  // Right-aligned under the ▾, since the button sits at the window's right edge.
+  const menu = document.getElementById("context-menu");
+  if (menu) menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + "px";
+  detailModal.addEventListener("mousedown", (ev) => { if (!ev.target.closest("#context-menu")) closeMenu(); }, { once: true });
 });
 
 // Emoji selector to the left of the card title input. getEmoji/setEmoji read
@@ -8880,7 +9251,7 @@ document.getElementById("upcoming-close").addEventListener("click", toggleUpcomi
 function onCardMouseDown(e, columnId, card, cardEl) {
   if (e.button !== 0) return;
   // The quick-add button/input are their own controls - no drag, no open.
-  if (e.target.closest(".card-quick-add-btn, .card-quick-add-row")) return;
+  if (e.target.closest(".card-quick-add-btn, .card-quick-add-row, .card-quick-complete-btn")) return;
   if (e.target.closest(".delete-btn")) return;
   if (e.target.closest(".title-emoji")) return;
   // Only the checkbox itself opts out of drag/open - this used to bail on
@@ -8980,6 +9351,19 @@ function onDocMouseUp(e) {
         const toCol = getColumn(target.status);
         const insertIndex = Math.max(0, Math.min(target.index, toCol.cards.length));
         toCol.cards.splice(insertIndex, 0, card);
+        const finish = getFinishColumn();
+        const spawned = toCol !== fromCol ? applyAutoComplete(card, fromCol === finish, toCol === finish, fromCol) : null;
+        if (spawned) {
+          // A repeating card dropped in the Complete column: its next copy
+          // appears back where it came from.
+          dragState.cardEl.remove();
+          render();
+          saveBoard();
+          flashCard(spawned.id);
+          showToast(`Next "${shortTitle(spawned)}" due ${formatDueDate(spawned.dueDate, spawned.hasDueTime)}`);
+          dragState = null;
+          return;
+        }
         const container = document.getElementById(`cards-${target.status}`);
         dragState.cardEl.remove();
         const cardEls = Array.from(container.querySelectorAll(".card:not(.inline-add-card)"));

@@ -19,6 +19,8 @@ html, body { height: 100%; margin: 0; }
   --border-color: #444;
   --border-subtle: #333;
   --accent: #5865f2;
+  --finish-icon: #51cf66;
+  --finish-icon-bg: rgba(81,207,102,0.16);
   --pattern-color: rgba(255,255,255,0.07);
   --text-category: #9aa6ff;
   --bg-category: rgba(154,166,255,0.10);
@@ -42,6 +44,8 @@ html, body { height: 100%; margin: 0; }
   --border-color: #ddd;
   --border-subtle: #e2e2e6;
   --accent: #5865f2;
+  --finish-icon: #2b8a3e;
+  --finish-icon-bg: rgba(47,158,68,0.14);
   --pattern-color: rgba(0,0,0,0.06);
   --text-category: #3f4bc4;
   --bg-category: rgba(63,75,196,0.08);
@@ -66,6 +70,8 @@ html, body { height: 100%; margin: 0; }
   --border-color: #cdbaef;
   --border-subtle: #ddccf5;
   --accent: #8b5cf6;
+  --finish-icon: #2b8a3e;
+  --finish-icon-bg: rgba(47,158,68,0.14);
   --text-category: #b0408a;
   --bg-category: rgba(176,64,138,0.10);
   --bg-category-hover: rgba(176,64,138,0.17);
@@ -92,6 +98,8 @@ html, body { height: 100%; margin: 0; }
   --border-color: #8a6d1f;
   --border-subtle: #234a30;
   --accent: #c81d25;
+  --finish-icon: #f0c75e;
+  --finish-icon-bg: rgba(240,199,94,0.16);
   --text-category: #e3bd4a;
   --bg-category: rgba(227,189,74,0.10);
   --bg-category-hover: rgba(227,189,74,0.18);
@@ -943,7 +951,7 @@ body {
    background: inherit picks up the card's own (possibly custom) color so
    the pill sits cleanly over whatever is underneath it. */
 .card .card-quick-add-btn {
-  position: absolute; right: 5px; bottom: 6px; z-index: 2;
+  position: absolute; right: 27px; bottom: 6px; z-index: 2;
   padding: 2px 8px; border-radius: 10px; border: none;
   font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap;
   color: inherit; background: inherit; cursor: pointer;
@@ -951,6 +959,23 @@ body {
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .card:hover .card-quick-add-btn { opacity: 0.85; pointer-events: auto; }
+/* Hover ✓ (complete; Shift+click also moves it to the Complete column).
+   Sits in the card's right padding strip (kept clear for the ×), to the
+   right of the add pill, so it never covers the card's content. */
+.card .card-quick-complete-btn {
+  position: absolute; right: 5px; bottom: 6px; z-index: 2;
+  width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  border: 1.5px solid currentColor; background: inherit; color: inherit;
+  font-family: inherit; font-size: 10px; font-weight: 700; line-height: 1;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+  opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.card:hover .card-quick-complete-btn { opacity: 0.85; pointer-events: auto; }
+.card .card-quick-complete-btn { -webkit-text-fill-color: transparent; }
+.card .card-quick-complete-btn:hover { opacity: 1; border-color: #2f9e44; -webkit-text-fill-color: #2f9e44; }
+.card .card-quick-complete-btn.is-done { background: #2f9e44; border-color: #2f9e44; -webkit-text-fill-color: #ffffff; }
+.card .card-quick-complete-btn.is-done:hover { background: #ffb020; border-color: #ffb020; -webkit-text-fill-color: #2b1d00; }
 .card .card-quick-add-btn:hover { opacity: 1; filter: brightness(1.15); }
 .card-quick-add-row { opacity: 1; }
 .card-quick-add-check { flex-shrink: 0; width: 13px; height: 13px; margin-top: 1px; border: 1.5px dashed currentColor; border-radius: 3px; opacity: 0.5; }
@@ -1091,8 +1116,9 @@ body {
 #detail-header-row { display: flex; align-items: stretch; gap: 10px; padding-right: 30px; }
 #detail-header-row #detail-title { flex: 1; margin-bottom: 0; }
 #detail-header-row .emoji-slot-btn { width: auto; height: auto; aspect-ratio: 1; font-size: 20px; }
+#detail-complete-split { display: inline-flex; flex-shrink: 0; margin-left: auto; }
 #detail-complete-btn {
-  flex-shrink: 0; white-space: nowrap; margin-left: auto;
+  flex-shrink: 0; white-space: nowrap;
   padding: 8px 12px; border-radius: 6px;
   border: 1px solid var(--border-color); background: var(--bg-hover);
   color: var(--text-secondary); font-size: 13px; cursor: pointer;
@@ -1103,6 +1129,14 @@ body {
 #detail-complete-btn.is-completed:hover .label-default { display: none; }
 #detail-complete-btn.is-completed:hover .label-hover { display: inline; }
 #detail-complete-btn.is-completed:hover { background: #ffb020; color: #2b1d00; }
+#detail-complete-btn.has-more { border-radius: 6px 0 0 6px; }
+/* Fixed width, so the button's label changing never moves it. */
+#detail-complete-more {
+  width: 30px; padding: 8px 0; border-radius: 0 6px 6px 0;
+  border: 1px solid var(--border-color); border-left: none; background: var(--bg-hover);
+  color: var(--text-secondary); font-size: 12px; cursor: pointer;
+}
+#detail-complete-more:hover { background: var(--bg-hover-strong); }
 .labels-row, .due-date-row { margin-top: 12px; }
 
 /* ---------- Card detail: split body (description | checklist + comments) ---------- */
@@ -1408,6 +1442,42 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 #context-menu button.has-submenu { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #context-menu button.has-swatch { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .submenu-arrow { color: var(--text-faint); font-size: 12px; }
+#context-menu button.has-hint { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.menu-key-hint { color: var(--text-faint); font-size: 11px; }
+.menu-finish-icon { display: inline-flex; align-items: center; margin-right: 0.35em; vertical-align: -2px; }
+.menu-finish-icon.finish-icon-svg svg { width: 13px; height: 13px; }
+
+/* ---------- Complete column icon ---------- */
+.finish-icon-btn {
+  flex-shrink: 0; display: inline-flex; align-items: center; margin-left: 6px;
+  background: none; border: none; padding: 1px 3px; border-radius: 4px; cursor: pointer;
+  font: inherit; color: inherit; line-height: 1;
+}
+.finish-icon-btn:hover { background: var(--bg-hover-strong); }
+.finish-icon { display: inline-flex; align-items: center; line-height: 1; }
+.finish-icon-svg { color: var(--finish-icon); }
+.finish-icon-emoji { font-size: 13px; }
+.finish-icon-emoji .emoji-flag-icon { width: 14px; height: 14px; }
+.finish-icon-tag {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+  color: var(--finish-icon); background: var(--finish-icon-bg); border-radius: 4px; padding: 2px 5px;
+}
+#context-menu:has(.finish-icon-picker), #context-submenu.context-submenu-custom { max-width: none; }
+.finish-icon-picker-title {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-faint); padding: 6px 8px 4px;
+}
+.finish-icon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+#context-menu .finish-icon-grid button, #context-submenu .finish-icon-grid button {
+  display: flex; align-items: center; justify-content: center; padding: 8px; min-height: 36px;
+}
+#context-menu .finish-icon-grid button.selected, #context-submenu .finish-icon-grid button.selected {
+  background: var(--bg-hover-strong); box-shadow: inset 0 0 0 1px var(--accent);
+}
+.finish-icon-grid .finish-icon-emoji { font-size: 16px; }
+.finish-icon-grid .finish-icon-emoji .emoji-flag-icon { width: 17px; height: 17px; }
+.finish-icon-grid .finish-icon-svg svg { width: 16px; height: 16px; }
+.finish-icon-grid .finish-icon-tag { font-size: 9.5px; padding: 2px 4px; }
 
 #context-submenu {
   position: fixed; z-index: 2001;

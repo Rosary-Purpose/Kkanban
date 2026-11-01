@@ -193,7 +193,10 @@
       <div id="detail-labels-row" class="labels-row">
         <div class="labels-row-top">
           <button id="detail-labels-btn" class="labels-add-btn">🏷️ Labels</button>
-          <button id="detail-complete-btn"></button>
+          <span id="detail-complete-split">
+            <button id="detail-complete-btn"></button>
+            <button type="button" id="detail-complete-more" class="hidden" title="More ways to complete" aria-label="More ways to complete">▾</button>
+          </span>
         </div>
         <div id="detail-labels-pills" class="labels-pills"></div>
       </div>
@@ -503,6 +506,18 @@
       </div>
 
       <div class="settings-section">
+        <div class="settings-label">Complete Column</div>
+        <label class="settings-check"><input type="checkbox" id="auto-complete-finish" /> Mark cards complete when moved into it</label>
+        <div class="settings-sub">
+          <label class="settings-check"><input type="checkbox" id="auto-uncomplete-leave" /> Mark them not complete when moved back out</label>
+        </div>
+        <p class="settings-hint">
+          Set a board's Complete column from a column's ⋯ menu. Until you do, a column named
+          Completed, Done or Finished is used. Dragging, Move to column and Move to board all count.
+        </p>
+      </div>
+
+      <div class="settings-section">
         <button id="shortcuts-btn" class="labels-add-btn" style="width:100%;margin-bottom:8px;">Keyboard Shortcuts</button>
         <button id="about-btn" class="labels-add-btn" style="width:100%;">About kkanban</button>
       </div>
@@ -554,6 +569,10 @@
             <div class="sc-row"><span>Close menus and popups</span><span class="sc-keys"><kbd>Esc</kbd></span></div>
             <div class="sc-row"><span>This list</span><span class="sc-keys"><kbd>?</kbd></span></div>
           <h5>Cards</h5>
+            <div class="sc-row"><span>Complete the card under the mouse</span><span class="sc-keys"><kbd>C</kbd></span></div>
+            <div class="sc-row"><span>…and move it to the next column</span><span class="sc-keys"><kbd>N</kbd></span></div>
+            <div class="sc-row"><span>…and move it to the Complete column</span><span class="sc-keys"><kbd>F</kbd> · Shift+click ✓</span></div>
+            <div class="sc-row"><span>Open the card under the mouse</span><span class="sc-keys"><kbd>E</kbd></span></div>
             <div class="sc-row"><span>Add card and start the next</span><span class="sc-keys"><kbd>Enter</kbd></span></div>
             <div class="sc-row"><span>Close the card (saves)</span><span class="sc-keys"><kbd>Esc</kbd></span></div>
             <div class="sc-row"><span>Save / cancel an item or note edit</span><span class="sc-keys"><kbd>Enter</kbd> <kbd>Esc</kbd></span></div>

@@ -7,6 +7,21 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.4.0",
+    title: "Complete & move",
+    items: [
+      "Complete → next column and Complete → Complete column, from a card's right-click menu or the ▾ beside Mark as Complete",
+      "Each board has a Complete column (set from a column's ⋯ menu, or found by name) with an icon you can pick",
+      "Cards moved into the Complete column are marked complete, and un-completed when moved back out (both can be turned off in Settings)",
+      "Hover ✓ on cards to complete them; Shift+click sends them to the Complete column",
+      "Shortcuts for the card under the mouse: C complete, N complete → next, F complete → Complete column, E open",
+      "Move to column in a card's right-click menu",
+      "Archive completed cards / Archive all cards in a column's ⋯ menu",
+      "Cards remember when they were completed, shown on the card window's Completed button",
+      "The hover checklist button reads \"+ Add checklist item\", or \"+ Add to checklist\" once a card has items",
+    ],
+  },
+  {
     version: "1.3.0",
     date: "2026-11-01",
     title: "Search, quick checklist add & shortcuts",
