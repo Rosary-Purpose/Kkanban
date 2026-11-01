@@ -5393,7 +5393,12 @@ function archiveBoard(b) {
     return;
   }
   appData.boards = appData.boards.filter((x) => x.id !== b.id);
-  appData.archivedBoards.push({ ...b, archivedAt: new Date().toISOString() });
+  // Archive the board object itself, not a copy: a pending Undo (a card or
+  // column just deleted on this board) holds a reference to this exact
+  // object, and runUndo bails if it can't find it - a copy made Undo
+  // silently do nothing.
+  b.archivedAt = new Date().toISOString();
+  appData.archivedBoards.push(b);
   if (appData.activeBoardId === b.id) {
     appData.activeBoardId = appData.boards[0].id;
     board = appData.boards[0];
@@ -5408,8 +5413,9 @@ function archiveBoard(b) {
 
 function restoreArchivedBoard(entry) {
   appData.archivedBoards = appData.archivedBoards.filter((b) => b.id !== entry.id);
-  const { archivedAt, ...b } = entry;
-  appData.boards.push(b);
+  // Same object back (see archiveBoard), so any pending Undo still applies.
+  delete entry.archivedAt;
+  appData.boards.push(entry);
   renderSidebar();
   renderArchivedBoardsList();
   saveBoard();

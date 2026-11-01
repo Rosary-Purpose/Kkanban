@@ -7,6 +7,13 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.3.0",
+    title: "In progress",
+    items: [
+      "Fix: Undo for a deleted card or column did nothing if its board was archived in the meantime",
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-11-01",
     title: "Refinements & fixes",
