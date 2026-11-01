@@ -150,11 +150,11 @@ const FINISH_ICONS = [
   { id: "complete-tag", name: "Complete tag", tag: true },
   { id: "check", name: "Check mark", emoji: "✅" },
   { id: "party", name: "Party popper", emoji: "🎉" },
-  { id: "target", name: "Target", emoji: "🎯" },
+  { id: "star", name: "Star", emoji: "⭐" },
   { id: "trophy", name: "Trophy", emoji: "🏆" },
   { id: "medal", name: "Medal", emoji: "🏅" },
   { id: "checkered-flag", name: "Checkered flag", emoji: "🏁" },
-  { id: "star", name: "Star", emoji: "⭐" },
+  { id: "target", name: "Target", emoji: "🎯" },
   { id: "inbox", name: "Inbox tray", emoji: "📥" },
   { id: "end", name: "End", emoji: "🔚" },
 ];
