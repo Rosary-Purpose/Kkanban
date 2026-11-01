@@ -4,6 +4,16 @@
   <meta charset="UTF-8" />
   <title>kkanban</title>
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    // The window starts hidden (tauri.conf.json "visible": false) and
+    // main.js shows it once the board is fully drawn, so the default theme
+    // and a half-built board never flash on screen. This is the safety net:
+    // a plain inline script, so it still runs even if main.js fails to load
+    // or throws during startup - the window can never stay invisible.
+    setTimeout(function () {
+      try { window.__TAURI__.window.getCurrentWindow().show(); } catch (e) {}
+    }, 2500);
+  </script>
 </head>
 <body>
   <div id="header">
@@ -17,8 +27,8 @@
     <div id="header-search">
       <input type="text" id="search-input" placeholder="Search cards..." />
       <button id="search-clear" class="search-clear-btn hidden">×</button>
+      <button id="btn-filter" title="Filter by label / hide completed">⏷ Filter</button>
     </div>
-    <button id="btn-filter" class="header-btn" title="Filter by label / hide completed">⏷ Filter</button>
     <div id="header-right">
       <button id="btn-pomodoro" class="header-btn" title="Pomodoro Timer">🍅 25:00</button>
       <button id="btn-completion" class="header-btn">✔ 0/0</button>
@@ -96,6 +106,10 @@
         <button type="button" class="wb-tool-btn" id="wb-insert-image-btn" title="Insert Image">&#128444;&#65039;</button>
         <button type="button" class="wb-tool-btn" id="wb-clear-page-btn" title="Clear page">&#128465;&#65039;</button>
         <span id="wb-canvas-controls">
+          <button type="button" class="wb-tool-btn" id="wb-export-btn" title="Export">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v9"/><path d="M6 8.5 10 12.5 14 8.5"/><path d="M4 15.5h12"/></svg>
+          </button>
+          <span class="wb-toolbar-sep"></span>
           <button type="button" class="wb-tool-btn" id="wb-bring-forward-btn" title="Bring Forward">
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
               <rect x="3" y="11" width="9" height="6" rx="1.3" fill="currentColor"/>
@@ -231,8 +245,12 @@
           <h4>Checklist</h4>
           <div id="checklist-items"></div>
           <div class="checklist-add-row">
-            <input type="text" id="checklist-input" placeholder="Add item..." />
-            <button id="checklist-add-btn">Add</button>
+            <!-- Invisible copies of an item row's handle + checkbox, so the
+                 field starts exactly where item text starts. -->
+            <span class="checklist-drag-handle checklist-slot" aria-hidden="true">⠿</span>
+            <input type="checkbox" class="checklist-check checklist-slot" tabindex="-1" aria-hidden="true" disabled />
+            <textarea id="checklist-input" rows="1" placeholder="Add item..." aria-label="Add checklist item"></textarea>
+            <button id="checklist-add-btn" class="checklist-remove" title="Add item">+</button>
           </div>
 
           <h4 class="comments-heading">Notes</h4>
@@ -260,6 +278,19 @@
         <button id="calendar-next">›</button>
       </div>
       <div id="calendar-grid" class="calendar-grid"></div>
+      <div class="calendar-nav">
+        <button type="button" id="calendar-prev-deadline" class="calendar-deadline-link" title="Jump to the previous day with a deadline">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg>
+          <svg class="calendar-flag" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11V1.5"/><path d="M2.5 2h6.5L7.5 4.25 9 6.5H2.5" fill="currentColor"/></svg>
+          Previous deadline
+        </button>
+        <button type="button" id="calendar-today" title="Jump to today (T)">Today</button>
+        <button type="button" id="calendar-next-deadline" class="calendar-deadline-link" title="Jump to the next day with a deadline">
+          Next deadline
+          <svg class="calendar-flag" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11V1.5"/><path d="M2.5 2h6.5L7.5 4.25 9 6.5H2.5" fill="currentColor"/></svg>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
+        </button>
+      </div>
       <div class="calendar-day-panel">
         <div id="calendar-day-label" class="calendar-day-label">Select a day</div>
         <div id="calendar-day-list"></div>
@@ -394,7 +425,7 @@
   <div id="settings-overlay" class="hidden">
     <div id="settings-modal">
       <button id="settings-close" class="modal-close-btn">×</button>
-      <h4>Settings</h4>
+      <h4>Settings<button type="button" id="settings-version-btn" title="Version history">v1.2.0</button></h4>
 
       <div class="settings-section">
         <div class="settings-label">Theme</div>
@@ -481,7 +512,7 @@
       <button id="about-close" class="modal-close-btn">×</button>
       <h4>About kkanban</h4>
 
-      <div class="about-row"><span class="about-label">Version</span><span class="about-value">0.1.0</span></div>
+      <div class="about-row"><span class="about-label">Version</span><span class="about-value" id="about-version">1.2.0</span></div>
       <div class="about-row"><span class="about-label">Created by</span><span class="about-value">Rain Cow🔰🐽🥛</span></div>
 
       <div class="about-block">
@@ -505,6 +536,14 @@
           <li>Claude, for pair-programming every feature since — and for this very About page.</li>
         </ul>
       </div>
+    </div>
+  </div>
+
+  <div id="changelog-overlay" class="hidden">
+    <div id="changelog-modal">
+      <button id="changelog-close" class="modal-close-btn">×</button>
+      <h4>Version History</h4>
+      <div id="changelog-list"></div>
     </div>
   </div>
 

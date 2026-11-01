@@ -1,3 +1,4 @@
+import { CHANGELOG } from "./changelog.js";
 const { invoke } = window.__TAURI__.core;
 
 let appData = { boards: [], archivedBoards: [], activeBoardId: null, theme: "dark", pattern: "none", pomodoroCowMode: false, pomodoroOverlayHidden: false, pomodoroPersistSettings: false, pomodoroSavedPlan: null };
@@ -10,7 +11,9 @@ let dragState = null;
 let columnDragState = null;
 let activeInlineAdd = null;
 let searchQuery = "";
-let calendarViewDate = new Date();
+// Always the 1st of the shown month - setMonth(±1) from e.g. the 31st
+// overflows (Jan 31 -> "Feb 31" = Mar 3), skipping or repeating months.
+let calendarViewDate = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let selectedLabelColor = null;
 let selectedLabelEmoji = null;
 
@@ -158,9 +161,11 @@ function htmlToPlainText(html) {
   const withBreaks = html
     .replace(/<(p|div|li|ul|ol|h[1-6])(\s[^>]*)?>/gi, " $&")
     .replace(/<\/(p|div|li|ul|ol|h[1-6])>|<br\s*\/?>/gi, "$& ");
-  const div = document.createElement("div");
-  div.innerHTML = withBreaks;
-  return (div.textContent || "").replace(/\s+/g, " ").trim();
+  // DOMParser, not a detached div's innerHTML: a detached div still loads
+  // <img> tags, so an onerror handler in a description would run on every
+  // render. A DOMParser document is inert.
+  const doc = new DOMParser().parseFromString(withBreaks, "text/html");
+  return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
 }
 function isDescriptionEmpty(html) {
   // textContent alone drops <img> tags entirely (empty alt, so nothing left
@@ -776,9 +781,34 @@ function defaultAppData() {
   return { boards: [b], archivedBoards: [], activeBoardId: b.id, theme: "dark", pattern: "none", pomodoroCowMode: false, pomodoroOverlayHidden: false, pomodoroPersistSettings: false, pomodoroSavedPlan: null, wbPhotoRegistry: {} };
 }
 
+// Data from disk / an imported backup is untrusted: card descriptions go
+// into innerHTML and colors into style="" attributes, and with Tauri's file
+// commands exposed to the page, script injected through a shared backup
+// file could do real damage. Scrub both on every load/import.
+const SAFE_COLOR_RE = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%]+\))$/i;
+function safeColorOrNull(color) {
+  return typeof color === "string" && SAFE_COLOR_RE.test(color.trim()) ? color.trim() : null;
+}
+function sanitizeRichHtml(html) {
+  if (!html || typeof html !== "string") return "";
+  if (!/[<&]/.test(html)) return html;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  doc.body.querySelectorAll("script, iframe, object, embed, link, meta, style, base, form").forEach((el) => el.remove());
+  doc.body.querySelectorAll("*").forEach((el) => {
+    [...el.attributes].forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on")) el.removeAttribute(attr.name);
+      else if ((name === "href" || name === "src" || name === "xlink:href") && /^\s*(javascript|vbscript):/i.test(attr.value)) el.removeAttribute(attr.name);
+    });
+  });
+  return doc.body.innerHTML;
+}
+
 function normalizeCardDefaults(c) {
   if (!c.labelIds) c.labelIds = [];
   if (c.color === undefined) c.color = null;
+  else if (c.color !== null) c.color = safeColorOrNull(c.color);
+  if (c.description) c.description = sanitizeRichHtml(c.description);
   if (c.completed === undefined) c.completed = false;
   if (!Array.isArray(c.comments)) c.comments = [];
   if (c.emoji === undefined) c.emoji = null;
@@ -789,6 +819,7 @@ function normalizeBoard(b) {
   if (!b.id) b.id = crypto.randomUUID();
   if (!b.name) b.name = "My Board";
   if (!Array.isArray(b.labels)) b.labels = [];
+  b.labels.forEach((l) => { l.color = safeColorOrNull(l.color) || "#888888"; });
   if (!Array.isArray(b.archivedCards)) b.archivedCards = [];
   if (b.backgroundImage === undefined) b.backgroundImage = null;
   if (b.backgroundImageType === undefined) b.backgroundImageType = null;
@@ -854,10 +885,29 @@ function migrateAppData(loaded) {
 }
 
 async function loadAppData() {
+  let unreadableMsg = null;
   try {
     const json = await invoke("load_data");
     appData = migrateAppData(JSON.parse(json));
   } catch (e) {
+    // Only a genuinely missing file means first launch. Anything else (a
+    // corrupt/truncated file, a read error, a migration throwing) used to
+    // land here too and then get the fresh default board saved straight
+    // over the user's real data - so move the bad file aside first, and
+    // only start fresh (and save) once it's safely out of the way.
+    if (String(e) !== "no data file found yet") {
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
+      try {
+        const moved = await invoke("quarantine_data_file", { stamp });
+        unreadableMsg = `kkanban couldn't read its data file, so it was moved aside to:\n${moved}\n\nYou're starting with an empty board. To get your boards back, use Settings > Import Backup and pick a file from the "backups" folder next to it.`;
+      } catch (moveErr) {
+        // Couldn't even move it - don't touch anything on disk this session.
+        dataLoadBlocked = true;
+        unreadableMsg = `kkanban couldn't read its data file (${e}), and couldn't move it aside either (${moveErr}). Nothing will be saved this session so the file isn't overwritten - close kkanban and check Documents\\kkanban.`;
+      }
+      skipAutoBackupThisSession = true;
+    }
     // First-ever launch: no data file yet. Save right away rather than
     // waiting for the first edit, so Documents\kkanban exists immediately -
     // e.g. so a fresh install is ready to have a backup file imported/
@@ -866,6 +916,7 @@ async function loadAppData() {
     applyNotificationDefaults(appData);
     saveBoard();
   }
+  if (unreadableMsg) setTimeout(() => openAlertPopover(unreadableMsg), 0);
   await migrateLegacyBackgroundImages();
   board = appData.boards.find((b) => b.id === appData.activeBoardId) || appData.boards[0];
   applyTheme(appData.theme);
@@ -887,8 +938,12 @@ async function loadAppData() {
   renderBoardTitle();
   renderSidebar();
   render();
-  syncBoardBackground();
+  // Wait (briefly) for the background image too, so it doesn't pop in
+  // right after the window appears - but never hold the window back on a
+  // slow/huge image for more than a moment.
+  await Promise.race([syncBoardBackground(), new Promise((r) => setTimeout(r, 400))]);
   renderPomodoro(true);
+  revealWindow();
   // Not awaited - reconciling on-disk image files against what's actually
   // referenced can run quietly in the background after the app is already
   // visible, rather than delaying first paint.
@@ -930,7 +985,13 @@ async function migrateLegacyBackgroundImages() {
 }
 
 let saveTimer = null;
+// Set by loadAppData when the data file was unreadable and couldn't be
+// moved aside: nothing may write to it (or rotate backups from the empty
+// stand-in board) for the rest of the session.
+let dataLoadBlocked = false;
+let skipAutoBackupThisSession = false;
 function saveBoard() {
+  if (dataLoadBlocked) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -939,7 +1000,7 @@ function saveBoard() {
   }, 300);
 }
 window.addEventListener("beforeunload", () => {
-  if (saveTimer) {
+  if (saveTimer && !dataLoadBlocked) {
     clearTimeout(saveTimer);
     invoke("save_data", { data: JSON.stringify(appData) });
   }
@@ -1577,8 +1638,15 @@ function switchBoard(id) {
   closeMenu();
   closeCustomColorPanel();
   if (id === appData.activeBoardId) return;
+  // The board may be gone by now (e.g. a "Go to board" toast clicked after
+  // that board was archived/deleted) - bail instead of render() crashing.
+  const nextBoard = appData.boards.find((b) => b.id === id);
+  if (!nextBoard) return;
+  // Opening a different board must not silently drop unsaved edits in an
+  // open card detail view.
+  if (editingCard) saveAndCloseDetail();
   appData.activeBoardId = id;
-  board = appData.boards.find((b) => b.id === id);
+  board = nextBoard;
   closeArchivedCardsWindow();
   renderBoardTitle();
   renderSidebar();
@@ -4261,6 +4329,356 @@ wbZoomLevelBtn.addEventListener("click", () => {
   wbSetZoomAt(1, c.x, c.y);
 });
 
+// ----- Whiteboard: export -----
+// PNG/SVG only (no PDF) - kkanban stays dependency-free, and a rasterized
+// PDF wrapper would just be a PNG in a slightly heavier shell. SVG export
+// is close to free since the canvas already IS an SVG; PNG covers "I just
+// want to paste/attach an image" and gets a 2x supersample since the page's
+// world-unit size (850x1400) would otherwise look soft.
+//
+// A page's exported bounds are the same tiled page-grid rect the editor
+// itself auto-expands to cover the content (wbComputePageGrid) - not the
+// current pan/zoom viewport - so what's exported is "the whole page" as the
+// editor already defines it, regardless of where you'd scrolled to.
+const wbExportBtn = document.getElementById("wb-export-btn");
+
+function wbSanitizeFileName(name) {
+  return (name || "Untitled").replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "Untitled";
+}
+
+function wbBlobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+async function wbBlobToBase64(blob) {
+  const dataUrl = await wbBlobToDataUrl(blob);
+  return dataUrl.slice(dataUrl.indexOf(",") + 1);
+}
+
+// Builds a standalone SVG document string for one whiteboard page, reusing
+// createShapeElement so the export can never visually drift from what the
+// canvas itself actually renders. Two things it does beyond a plain clone:
+// - embeds the .wb-text-editor* layout rules inline, since a foreignObject
+//   only picks up styles.css while living inside the real app document - a
+//   standalone file (or the offscreen rasterization this also feeds PNG
+//   export) has no stylesheet to inherit them from.
+// - swaps each photo's cached blob: URL for a real embedded data URI, since
+//   a blob: URL only resolves inside this same app session and would be a
+//   dangling reference in a saved file.
+async function wbBuildExportSvgElement(wb) {
+  const grid = wbComputePageGrid(wb);
+  const x = grid.minCol * WB_PAGE_WIDTH;
+  const y = grid.minRow * WB_PAGE_HEIGHT;
+  const width = (grid.maxCol - grid.minCol + 1) * WB_PAGE_WIDTH;
+  const height = (grid.maxRow - grid.minRow + 1) * WB_PAGE_HEIGHT;
+
+  const photoShapes = wb.shapes.filter((s) => s.type === "photo");
+  // Warm the cache before building any elements - createShapeElement only
+  // takes its synchronous cache-hit path when a photo is already cached;
+  // otherwise it kicks off its own async load whose resolution could race
+  // past the data-URI conversion below and clobber it back to a blob: URL.
+  await Promise.all(photoShapes.map((s) => wbGetPhotoDataUrl(s)));
+
+  const svg = document.createElementNS(WB_SVG_NS, "svg");
+  svg.setAttribute("xmlns", WB_SVG_NS);
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.setAttribute("viewBox", `${x} ${y} ${width} ${height}`);
+
+  const defs = document.createElementNS(WB_SVG_NS, "defs");
+  defs.innerHTML = `<marker id="wb-arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${WB_SHAPE_STROKE}"/></marker>`;
+  svg.appendChild(defs);
+
+  const style = document.createElementNS(WB_SVG_NS, "style");
+  style.textContent = ".wb-text-editor-wrap{width:100%;height:100%;box-sizing:border-box;display:flex;align-items:center;overflow:hidden}.wb-text-editor{width:100%;box-sizing:border-box;padding:4px 8px;font-size:13px;line-height:1.3;color:#2b2b2b;word-break:break-word;white-space:pre-wrap;font-family:system-ui,sans-serif}.wb-text-editor-center{text-align:center}";
+  svg.appendChild(style);
+
+  const bg = document.createElementNS(WB_SVG_NS, "rect");
+  bg.setAttribute("x", x);
+  bg.setAttribute("y", y);
+  bg.setAttribute("width", width);
+  bg.setAttribute("height", height);
+  bg.setAttribute("fill", "#ffffff");
+  svg.appendChild(bg);
+
+  const photoImgEls = new Map();
+  wbShapesInPaintOrder(wb).forEach((shape) => {
+    const el = createShapeElement(shape);
+    svg.appendChild(el);
+    if (shape.type === "photo") {
+      const imgEl = el.querySelector("image");
+      if (imgEl) photoImgEls.set(shape.id, imgEl);
+    }
+  });
+
+  for (const [id, imgEl] of photoImgEls) {
+    const blobUrl = wbPhotoCache.get(id);
+    if (!blobUrl) continue;
+    try {
+      const resp = await fetch(blobUrl);
+      const blob = await resp.blob();
+      imgEl.setAttribute("href", await wbBlobToDataUrl(blob));
+    } catch (err) {
+      // Leave the blob: href - only actually breaks if the exported file
+      // outlives this session, and this is a best-effort embed either way.
+    }
+  }
+
+  return { svg, x, y, width, height };
+}
+
+async function wbBuildExportSvgString(wb) {
+  const { svg } = await wbBuildExportSvgElement(wb);
+  return new XMLSerializer().serializeToString(svg);
+}
+
+function wbLoadImageFromSvgString(svgString) {
+  return new Promise((resolve, reject) => {
+    const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't rasterize the whiteboard page")); };
+    img.src = url;
+  });
+}
+
+// Every fillable shape (and the standalone Text tool) carries its label as
+// a <foreignObject> full of real HTML - see wbCreateTextOverlay - which
+// looks right and travels fine in an exported .svg *file*. It can't be
+// rasterized onto <canvas> though: Chromium taints any canvas a
+// foreignObject-bearing SVG is drawn into, even from a same-origin blob
+// with nothing actually cross-origin inside it, and toBlob/toDataURL then
+// throw SecurityError - this bit every page in an export, including ones
+// with no user-typed text at all, because createShapeElement still appends
+// an (empty) text overlay to every fillable shape regardless of content.
+// The PNG path works around this by stripping every foreignObject from the
+// rasterized base image and drawing each shape's text back on afterward
+// with plain Canvas 2D text calls instead.
+const WB_EXPORT_TEXT_TYPES = new Set([...WB_FILLABLE_TOOLS, "text"]);
+
+function wbShapeTextColor(shape) {
+  if (shape.type !== "text" && !shape.noFill && shape.color) return contrastTextColor(mutedCardColor(shape.color));
+  return "#2b2b2b";
+}
+
+// Splits a shape's rich-text HTML (bold/italic/underline/font-size spans
+// from the text toolbar, plus literal "\n" text nodes for line breaks - see
+// wbCommitTextEdit/wbEnterTextEdit) into styled runs for manual canvas
+// drawing. Only the tags that toolbar can actually produce are handled.
+function wbParseTextRuns(html) {
+  const container = document.createElement("div");
+  container.innerHTML = html || "";
+  const lines = [[]];
+  const walk = (node, style) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const parts = node.textContent.split("\n");
+      parts.forEach((part, i) => {
+        if (i > 0) lines.push([]);
+        if (part) lines[lines.length - 1].push({ text: part, ...style });
+      });
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === "br") { lines.push([]); return; }
+    const next = { ...style };
+    if (tag === "b" || tag === "strong") next.bold = true;
+    if (tag === "i" || tag === "em") next.italic = true;
+    if (tag === "u") next.underline = true;
+    const fontSize = node.style && node.style.fontSize;
+    if (fontSize) next.fontSize = parseFloat(fontSize);
+    node.childNodes.forEach((child) => walk(child, next));
+  };
+  container.childNodes.forEach((n) => walk(n, { bold: false, italic: false, underline: false, fontSize: 13 }));
+  return lines;
+}
+
+function wbRunFont(run) {
+  return `${run.italic ? "italic " : ""}${run.bold ? "700" : "400"} ${run.fontSize}px system-ui, sans-serif`;
+}
+
+// Greedy word-wrap of the parsed runs to fit maxWidth - mirrors the live
+// editor's `white-space: pre-wrap; word-break: break-word` box closely
+// enough for export (exact break points can differ from the browser's own
+// text shaping in edge cases, but line count/position track it well).
+function wbWrapTextRuns(ctx, lines, maxWidth) {
+  const wrapped = [];
+  for (const line of lines) {
+    let current = [];
+    let currentWidth = 0;
+    for (const run of line) {
+      ctx.font = wbRunFont(run);
+      const words = run.text.split(/(\s+)/).filter((w) => w !== "");
+      for (const word of words) {
+        const w = ctx.measureText(word).width;
+        if (current.length && currentWidth + w > maxWidth) {
+          wrapped.push(current);
+          current = [];
+          currentWidth = 0;
+        }
+        current.push({ ...run, text: word });
+        currentWidth += w;
+      }
+    }
+    wrapped.push(current);
+  }
+  return wrapped;
+}
+
+function wbDrawShapeTextOnCanvas(ctx, shape) {
+  if (!WB_EXPORT_TEXT_TYPES.has(shape.type) || !shape.text) return;
+  const box = wbShapeBox(shape);
+  const padX = 8;
+  const maxWidth = Math.max(box.width - padX * 2, 1);
+  const color = wbShapeTextColor(shape);
+  const align = shape.type === "text" ? "left" : "center";
+  const wrapped = wbWrapTextRuns(ctx, wbParseTextRuns(shape.text), maxWidth);
+  const lineHeight = 13 * 1.3; // matches .wb-text-editor's font-size:13px / line-height:1.3
+  const totalHeight = wrapped.length * lineHeight;
+  let cy = box.y + box.height / 2 - totalHeight / 2 + lineHeight / 2;
+  for (const line of wrapped) {
+    const widths = line.map((run) => { ctx.font = wbRunFont(run); return ctx.measureText(run.text).width; });
+    const lineWidth = widths.reduce((a, b) => a + b, 0);
+    let cx = align === "center" ? box.x + box.width / 2 - lineWidth / 2 : box.x + padX;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    line.forEach((run, i) => {
+      ctx.font = wbRunFont(run);
+      ctx.fillText(run.text, cx, cy);
+      if (run.underline) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(run.fontSize / 14, 1);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy + run.fontSize * 0.38);
+        ctx.lineTo(cx + widths[i], cy + run.fontSize * 0.38);
+        ctx.stroke();
+      }
+      cx += widths[i];
+    });
+    cy += lineHeight;
+  }
+}
+
+async function wbRasterizeSvgToPngBlob(wb) {
+  const { svg, x, y, width, height } = await wbBuildExportSvgElement(wb);
+  svg.querySelectorAll("foreignObject").forEach((el) => el.remove());
+  const img = await wbLoadImageFromSvgString(new XMLSerializer().serializeToString(svg));
+  const scale = 2; // supersampled - the page's world-unit size renders soft at 1x
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.translate(-x, -y);
+  ctx.drawImage(img, x, y, width, height);
+  wbShapesInPaintOrder(wb).forEach((shape) => wbDrawShapeTextOnCanvas(ctx, shape));
+  return await new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))), "image/png")
+  );
+}
+
+async function wbWriteExportedPage(wb, format, path) {
+  if (format === "svg") {
+    await invoke("write_text_file", { path, data: await wbBuildExportSvgString(wb) });
+    return;
+  }
+  const pngBlob = await wbRasterizeSvgToPngBlob(wb);
+  const dataBase64 = await wbBlobToBase64(pngBlob);
+  await invoke("write_binary_file", { path, dataBase64 });
+}
+
+async function wbExportPages(format, scope) {
+  const ext = format === "png" ? "png" : "svg";
+  if (scope === "current") {
+    const wb = getActiveWhiteboard();
+    const defaultPath = `${wbSanitizeFileName(board.name)} - ${wbSanitizeFileName(wb.name)}.${ext}`;
+    const path = await window.__TAURI__.dialog.save({
+      title: `Export Whiteboard Page as ${format.toUpperCase()}`,
+      defaultPath,
+      filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+    });
+    if (!path) return;
+    try {
+      await wbWriteExportedPage(wb, format, path);
+      openAlertPopover(`Exported to ${path}`);
+    } catch (err) {
+      openAlertPopover("Couldn't export the whiteboard: " + err);
+    }
+    return;
+  }
+  const dirPath = await window.__TAURI__.dialog.open({
+    directory: true,
+    title: "Choose a Folder for the Exported Pages",
+  });
+  if (!dirPath) return;
+  const usedNames = new Set();
+  let successCount = 0;
+  for (const wb of board.whiteboards) {
+    const base = `${wbSanitizeFileName(board.name)} - ${wbSanitizeFileName(wb.name)}`;
+    let name = base;
+    let n = 2;
+    while (usedNames.has(name)) name = `${base} (${n++})`;
+    usedNames.add(name);
+    try {
+      await wbWriteExportedPage(wb, format, `${dirPath}/${name}.${ext}`);
+      successCount++;
+    } catch (err) {
+      // Keep going with the rest of the pages - see the summary alert below.
+    }
+  }
+  const total = board.whiteboards.length;
+  openAlertPopover(
+    successCount === total
+      ? `Exported ${total} page${total === 1 ? "" : "s"} to ${dirPath}`
+      : `Exported ${successCount} of ${total} pages to ${dirPath} - the rest failed`
+  );
+}
+
+function closeWbExportMenu() {
+  const m = document.getElementById("wb-export-menu");
+  if (m) m.remove();
+  wbExportBtn.classList.remove("active");
+  document.removeEventListener("click", wbHandleExportMenuOutsideClick);
+}
+function wbHandleExportMenuOutsideClick(e) {
+  const menu = document.getElementById("wb-export-menu");
+  if (menu && !menu.contains(e.target) && e.target !== wbExportBtn) closeWbExportMenu();
+}
+function openWbExportMenu() {
+  if (document.getElementById("wb-export-menu")) { closeWbExportMenu(); return; }
+  const menu = document.createElement("div");
+  menu.id = "wb-export-menu";
+  const addItem = (label, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "wb-export-menu-item";
+    btn.textContent = label;
+    btn.addEventListener("click", () => { closeWbExportMenu(); onClick(); });
+    menu.appendChild(btn);
+  };
+  addItem("PNG – Current Page", () => wbExportPages("png", "current"));
+  addItem("SVG – Current Page", () => wbExportPages("svg", "current"));
+  if (board.whiteboards.length > 1) {
+    const sep = document.createElement("div");
+    sep.className = "wb-export-menu-sep";
+    menu.appendChild(sep);
+    addItem("PNG – All Pages", () => wbExportPages("png", "all"));
+    addItem("SVG – All Pages", () => wbExportPages("svg", "all"));
+  }
+  document.body.appendChild(menu);
+  wbExportBtn.classList.add("active");
+  const rect = wbExportBtn.getBoundingClientRect();
+  menu.style.top = rect.bottom + 4 + "px";
+  menu.style.left = rect.left + "px";
+  setTimeout(() => document.addEventListener("click", wbHandleExportMenuOutsideClick), 0);
+}
+wbExportBtn.addEventListener("click", (e) => { e.stopPropagation(); openWbExportMenu(); });
+
 // ----- Whiteboard: layer order toolbar buttons -----
 // Same wbMoveShapeLayer as the shape context menu's Bring Forward/Send
 // Backward entries - just a toolbar shortcut for whichever single shape is
@@ -5090,6 +5508,10 @@ document.getElementById("board-due-badge").addEventListener("click", (e) => {
 // ----- Settings panel -----
 
 function openSettingsPanel() {
+  // Each open starts centered again (see the "More info" pin below).
+  settingsModalEl.style.marginTop = "";
+  settingsModalEl.style.maxHeight = "";
+  document.getElementById("settings-overlay").style.alignItems = "";
   document.getElementById("settings-overlay").classList.remove("hidden");
   renderAppearanceControls();
   renderNotificationSettings();
@@ -5103,6 +5525,52 @@ function closeSettingsPanel() {
   document.getElementById("settings-overlay").classList.add("hidden");
 }
 document.getElementById("settings-btn").addEventListener("click", openSettingsPanel);
+
+// The overlay vertically centers its modal, so expanding "More info" would
+// grow Settings in both directions - shoving Theme etc. upward. Just before
+// the <details> toggles (summary click runs before its default action),
+// pin the modal's top where it is so any growth only goes downward.
+const settingsModalEl = document.getElementById("settings-modal");
+document.querySelectorAll("#settings-modal .settings-more > summary").forEach((summary) => {
+  summary.addEventListener("click", () => {
+    if (settingsModalEl.style.marginTop) return;
+    const top = settingsModalEl.getBoundingClientRect().top;
+    document.getElementById("settings-overlay").style.alignItems = "flex-start";
+    settingsModalEl.style.marginTop = top + "px";
+    settingsModalEl.style.maxHeight = `calc(100vh - ${top}px - 16px)`;
+  });
+});
+
+// ----- Version history (Settings header badge) -----
+const changelogOverlay = document.getElementById("changelog-overlay");
+function formatChangelogDate(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+function openChangelogPanel() {
+  document.getElementById("changelog-list").innerHTML = CHANGELOG.map((entry) => `
+    <div class="changelog-entry">
+      <div class="changelog-head">
+        <span class="changelog-version">v${escapeHtml(entry.version)}</span>
+        ${entry.title ? `<span class="changelog-title">${escapeHtml(entry.title)}</span>` : ""}
+        <span class="changelog-date">${entry.date ? formatChangelogDate(entry.date) : "In progress"}</span>
+      </div>
+      <ul class="changelog-list">${entry.items.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>
+    </div>`).join("");
+  changelogOverlay.classList.remove("hidden");
+}
+function closeChangelogPanel() { changelogOverlay.classList.add("hidden"); }
+document.getElementById("settings-version-btn").addEventListener("click", openChangelogPanel);
+document.getElementById("changelog-close").addEventListener("click", closeChangelogPanel);
+changelogOverlay.addEventListener("click", (e) => { if (e.target === changelogOverlay) closeChangelogPanel(); });
+// The real version from tauri.conf.json, so the badge and About page can
+// never drift from the build (the HTML's "0.1.0" is just a fallback).
+if (window.__TAURI__.app && window.__TAURI__.app.getVersion) {
+  window.__TAURI__.app.getVersion().then((v) => {
+    document.getElementById("settings-version-btn").textContent = "v" + v;
+    document.getElementById("about-version").textContent = v;
+  }).catch(() => {});
+}
 document.getElementById("settings-close").addEventListener("click", closeSettingsPanel);
 // ----- Windows notifications (due-date alarms, Pomodoro) -----
 // Off by default: nothing is handed to Windows until the user opts in under
@@ -5267,6 +5735,9 @@ function handleOpenUrl(url) {
     return;
   }
   if (whiteboardActive) toggleWhiteboardView();
+  // Save whatever card is open first - openDetailModal below would
+  // otherwise overwrite its unsaved edits.
+  if (editingCard) saveAndCloseDetail();
   switchBoard(target.id);
   const cardId = params.get("card");
   if (!cardId) return;
@@ -5306,6 +5777,9 @@ document.getElementById("settings-overlay").addEventListener("click", (e) => {
 // shape as Export, so Import Backup restores one directly. Images aren't
 // bundled: they live in their own folders and restoring leaves them alone.
 function runAutoBackup() {
+  // After an unreadable data file, today's "backup" would just be the empty
+  // stand-in board - and would rotate out a real older backup to make room.
+  if (skipAutoBackupThisSession || dataLoadBlocked) return;
   const d = new Date();
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const payload = { kkanbanBackup: 1, exportedAt: d.toISOString(), appData, backgrounds: {}, wbPhotos: {} };
@@ -5421,7 +5895,10 @@ async function applyImportedBackup(parsed) {
   renderSidebar();
   render();
   await syncBoardBackground();
+  wbRefreshForBoardChange();
   renderPomodoro(true);
+  // Real data is back, so daily backups can resume.
+  skipAutoBackupThisSession = false;
   saveBoard();
   closeSettingsPanel();
   openAlertPopover("Backup imported.");
@@ -5697,7 +6174,12 @@ boardTitleEl.addEventListener("click", () => {
   boardTitleEl.replaceWith(input);
   input.focus();
   input.select();
+  // `done` guard: replaceWith() removes the focused input, which fires
+  // blur -> commit() - so without it, Escape still saved the typed name.
+  let done = false;
   function commit() {
+    if (done) return;
+    done = true;
     const val = input.value.trim();
     if (val) board.name = val;
     input.replaceWith(boardTitleEl);
@@ -5707,7 +6189,7 @@ boardTitleEl.addEventListener("click", () => {
   }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); commit(); }
-    if (e.key === "Escape") { input.replaceWith(boardTitleEl); renderBoardTitle(); }
+    if (e.key === "Escape") { done = true; input.replaceWith(boardTitleEl); renderBoardTitle(); }
   });
   input.addEventListener("blur", commit);
 });
@@ -6264,13 +6746,17 @@ function openInlineAddColumn() {
   wrapper.appendChild(confirmBtn);
   addColBtn.replaceWith(wrapper);
   input.focus();
+  // The commit can land up to 100ms after focus leaves (see onRowFocusOut),
+  // by which time a quick sidebar click may have switched `board` - so the
+  // column goes to the board it was typed on, not whichever is active now.
+  const targetBoard = board;
   let done = false;
   function commit() {
     if (done) return;
     done = true;
     const val = input.value.trim();
     if (val || pendingEmoji) {
-      board.columns.push({ id: crypto.randomUUID(), title: val, cards: [], emoji: pendingEmoji || null });
+      targetBoard.columns.push({ id: crypto.randomUUID(), title: val, cards: [], emoji: pendingEmoji || null });
       render();
       saveBoard();
     } else {
@@ -6816,6 +7302,16 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// Ctrl+F jumps to the board search box (the webview has no find bar of
+// its own to compete with).
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+  if (whiteboardActive || anyOverlayOpen()) return;
+  e.preventDefault();
+  searchInput.focus();
+  searchInput.select();
+});
+
 // ----- Inline "Add Card" -----
 
 // insertIndex null = the usual "+ Add Card" at the bottom; a number = the
@@ -6828,7 +7324,8 @@ function createInlineAddInput(columnId, insertIndex = null) {
   wrapper.className = "card inline-add-card";
   const row = document.createElement("div");
   row.className = "inline-add-row";
-  activeInlineAdd = { status: columnId, wrapperEl: wrapper, inputEl: null, emoji: null, insertIndex };
+  // `board` captured for the same reason as openInlineAddColumn's targetBoard.
+  activeInlineAdd = { status: columnId, board, wrapperEl: wrapper, inputEl: null, emoji: null, insertIndex };
   const input = document.createElement("textarea");
   input.className = "inline-add-input";
   input.placeholder = "Enter a title...";
@@ -6885,11 +7382,11 @@ function openInlineAdd(columnId, atTop = false) {
 
 function commitInlineAdd(reopen) {
   if (!activeInlineAdd) return;
-  const { status: columnId, inputEl, emoji, insertIndex } = activeInlineAdd;
+  const { status: columnId, board: targetBoard, inputEl, emoji, insertIndex } = activeInlineAdd;
   const typedTitle = inputEl.value.trim();
   activeInlineAdd = null;
   if (!typedTitle && !emoji) { render(); return; }
-  const col = getColumn(columnId);
+  const col = (targetBoard || board).columns.find((c) => c.id === columnId);
   if (col) {
     const newCard = { id: crypto.randomUUID(), title: typedTitle, description: "", checklist: [], dueDate: null, hasDueTime: false, labelIds: [], color: null, completed: false, comments: [], emoji: emoji || null };
     if (insertIndex === null) col.cards.push(newCard);
@@ -6897,7 +7394,7 @@ function commitInlineAdd(reopen) {
   }
   render();
   saveBoard();
-  if (reopen) createInlineAddInput(columnId, insertIndex === null ? null : insertIndex + 1);
+  if (reopen && targetBoard === board) createInlineAddInput(columnId, insertIndex === null ? null : insertIndex + 1);
 }
 
 function cancelInlineAdd() {
@@ -6926,6 +7423,12 @@ function openDetailModal(columnId, card) {
   updateRteFontSizeButtons();
   editingChecklist = (card.checklist || []).map((i) => ({ ...i }));
   editingComments = (card.comments || []).map((c) => ({ ...c }));
+  // Leftover half-typed item from the previous card shouldn't carry over.
+  // (Clear the inline height rather than re-measuring: the modal is still
+  // hidden here, where scrollHeight reads 0.)
+  checklistInput.value = "";
+  checklistInput.style.height = "";
+  checklistAddBtn.classList.remove("ready");
   renderChecklist();
   renderComments();
   renderDetailLabelsPills();
@@ -7034,7 +7537,14 @@ detailCompleteBtn.addEventListener("click", () => {
   commitDetailFieldsToCard();
   toggleCardComplete(editingCard.status, editingCard.id);
   const card = findCard(editingCard.id, editingCard.status);
-  if (card) renderDetailCompleteBtn(card);
+  if (card) {
+    renderDetailCompleteBtn(card);
+    // Completing a repeating card hands its repeat rule to the newly
+    // spawned copy (card.repeat -> null) - re-sync the modal's picker, or
+    // closing would write the stale rule back and a later re-complete
+    // would spawn a duplicate "next" card.
+    setDetailRepeat(card.repeat || null);
+  }
 });
 
 // Emoji selector to the left of the card title input. getEmoji/setEmoji read
@@ -7094,11 +7604,12 @@ function renderChecklist() {
     row.innerHTML = `
       <span class="checklist-drag-handle" title="Drag to reorder">⠿</span>
       <input type="checkbox" ${item.done ? "checked" : ""} data-idx="${idx}" class="checklist-check" />
-      <span class="${item.done ? "checklist-done" : ""}">${escapeHtml(item.text)}</span>
+      <span class="checklist-text${item.done ? " checklist-done" : ""}" title="Click to edit">${escapeHtml(item.text)}</span>
       <button class="checklist-remove" data-idx="${idx}">×</button>
     `;
     checklistItemsEl.appendChild(row);
     row.querySelector(".checklist-drag-handle").addEventListener("mousedown", (e) => onChecklistItemMouseDown(e, idx, row));
+    row.querySelector(".checklist-text").addEventListener("click", () => startEditChecklistItem(idx, row));
   });
   checklistItemsEl.querySelectorAll(".checklist-check").forEach((cb) => {
     cb.addEventListener("change", (e) => {
@@ -7112,6 +7623,52 @@ function renderChecklist() {
       renderChecklist();
     });
   });
+}
+
+// Click an item's text to edit it in place: Enter/blur saves, Escape
+// cancels. Clearing the text out and saving reverts rather than deleting -
+// the × button is the one way to remove an item, so a stray select-all +
+// Enter can't silently lose it.
+function startEditChecklistItem(idx, row) {
+  const item = editingChecklist[idx];
+  const textEl = row.querySelector(".checklist-text");
+  if (!item || !textEl) return;
+  // A textarea (not a one-line input) with the exact box of the text it
+  // replaces, so a wrapped 2-3 line item stays 2-3 lines while editing and
+  // nothing below it shifts. Items can't contain line breaks, so Enter
+  // saves and any pasted newline becomes a space.
+  const input = document.createElement("textarea");
+  input.className = "checklist-edit-input";
+  input.rows = 1;
+  input.value = item.text;
+  textEl.replaceWith(input);
+  const grow = () => { input.style.height = "0px"; input.style.height = input.scrollHeight + "px"; };
+  grow();
+  input.focus();
+  // Caret at the end (not select-all) - clicking text to edit it usually
+  // means tweaking it, not retyping it.
+  input.setSelectionRange(input.value.length, input.value.length);
+  let done = false;
+  function finish(save) {
+    if (done) return;
+    done = true;
+    const val = input.value.replace(/\s*\n\s*/g, " ").trim();
+    if (save && val) item.text = val;
+    renderChecklist();
+  }
+  input.addEventListener("input", () => {
+    if (/\n/.test(input.value)) {
+      const pos = input.selectionStart;
+      input.value = input.value.replace(/\r?\n/g, " ");
+      input.setSelectionRange(pos, pos);
+    }
+    grow();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
 }
 
 // ----- Checklist item drag-and-drop (within the open card detail view) -----
@@ -7186,15 +7743,50 @@ function onChecklistItemDocMouseUp(e) {
   checklistDragState = null;
 }
 
+const checklistAddBtn = document.getElementById("checklist-add-btn");
+// The add field is a textarea shaped like an item's text (see styles.css),
+// so it wraps and grows for long items the same way the edit field does.
+function syncChecklistInput() {
+  checklistInput.style.height = "0px";
+  checklistInput.style.height = checklistInput.scrollHeight + "px";
+  checklistAddBtn.classList.toggle("ready", !!checklistInput.value.trim());
+}
 function addChecklistItem() {
-  const text = checklistInput.value.trim();
+  const text = checklistInput.value.replace(/\s*\n\s*/g, " ").trim();
   if (!text) return;
   editingChecklist.push({ id: crypto.randomUUID(), text, done: false });
   checklistInput.value = "";
   renderChecklist();
+  syncChecklistInput();
+  checklistInput.focus();
 }
-document.getElementById("checklist-add-btn").addEventListener("click", addChecklistItem);
-checklistInput.addEventListener("keydown", (e) => { if (e.key === "Enter") addChecklistItem(); });
+checklistAddBtn.addEventListener("click", addChecklistItem);
+checklistInput.addEventListener("input", () => {
+  if (/\n/.test(checklistInput.value)) {
+    const pos = checklistInput.selectionStart;
+    checklistInput.value = checklistInput.value.replace(/\r?\n/g, " ");
+    checklistInput.setSelectionRange(pos, pos);
+  }
+  syncChecklistInput();
+});
+// Pasting several lines (a list copied from notes, an email, etc.) adds
+// one checklist item per non-empty line instead of one long mashed item.
+// Leading bullets / "[ ]" / "[x]" markers are stripped, and "[x]" lines
+// come in already ticked - so a card's own "Copy as text" output pastes
+// straight back in as a checklist.
+checklistInput.addEventListener("paste", (e) => {
+  const text = (e.clipboardData || window.clipboardData).getData("text");
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 2) return;
+  e.preventDefault();
+  lines.forEach((line) => {
+    const m = line.match(/^(?:[-*•]\s+)?(?:\[([ xX])\]\s*)?(.*)$/);
+    const itemText = (m ? m[2] : line).trim();
+    if (itemText) editingChecklist.push({ id: crypto.randomUUID(), text: itemText, done: !!(m && m[1] && m[1] !== " ") });
+  });
+  renderChecklist();
+});
+checklistInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addChecklistItem(); } });
 
 // ----- Comments on the open card detail view -----
 
@@ -7247,7 +7839,7 @@ function startEditComment(idx) {
   }
   textarea.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commit(); }
-    if (e.key === "Escape") { done = true; renderComments(); }
+    if (e.key === "Escape") { e.stopPropagation(); done = true; renderComments(); }
   });
   textarea.addEventListener("blur", commit);
 }
@@ -7280,6 +7872,9 @@ document.getElementById("detail-delete").addEventListener("click", () => {
   if (!editingCard) return;
   const card = findCard(editingCard.id, editingCard.status);
   openConfirmPopover(`Delete "${card ? card.title : "this card"}"?`, () => {
+    // Commit first (as Archive does), so Undo brings the card back with
+    // the edits made in this session rather than as it was when opened.
+    commitDetailFieldsToCard();
     deleteCard(editingCard.status, editingCard.id);
     detailOverlay.classList.add("hidden");
     editingCard = null;
@@ -7597,7 +8192,20 @@ function closeLabelPicker() {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeMenu(); closeDueDatePopover(); closeLabelPicker(); }
+  if (e.key !== "Escape") return;
+  // Escape peels one layer at a time: if any popover/menu is up, this press
+  // only closes those; with nothing else open, it saves and closes the card
+  // detail modal (the same as clicking outside it). Inline editors that
+  // handle Escape themselves (checklist/comment edit) stop propagation, so
+  // cancelling an edit never also closes the card.
+  const popoverOpen = ["context-menu", "due-date-popover", "label-picker-popover", "emoji-picker-popover", "confirm-overlay"]
+    .some((id) => document.getElementById(id));
+  closeMenu(); closeDueDatePopover(); closeLabelPicker(); closeEmojiPicker();
+  const confirmOverlay = document.getElementById("confirm-overlay");
+  if (confirmOverlay) confirmOverlay.remove();
+  if (!changelogOverlay.classList.contains("hidden")) { closeChangelogPanel(); return; }
+  if (popoverOpen || e.defaultPrevented) return;
+  if (editingCard && !detailOverlay.classList.contains("hidden")) saveAndCloseDetail();
 });
 
 // ----- Calendar view -----
@@ -7620,13 +8228,39 @@ function getCalendarDueDateItems() {
   return items;
 }
 
+// The day whose list is showing (a "YYYY-MM-DD" key), highlighted in the
+// grid; null = nothing picked yet. Also the anchor the previous/next
+// deadline links jump from (falling back to today).
+let calendarSelectedKey = null;
+
+function calendarDateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function calendarItemsByDate() {
+  const byDate = {};
+  getCalendarDueDateItems().forEach((item) => {
+    const dateKey = item.dueDate.slice(0, 10);
+    (byDate[dateKey] = byDate[dateKey] || []).push(item);
+  });
+  return byDate;
+}
+
 function openCalendarView() {
   calendarViewDate = new Date();
+  calendarViewDate.setDate(1);
+  calendarSelectedKey = null;
   renderCalendarView();
   document.getElementById("calendar-overlay").classList.remove("hidden");
 }
 function closeCalendarView() {
   document.getElementById("calendar-overlay").classList.add("hidden");
+}
+// Shows the month containing dateKey and opens that day's list.
+function calendarGoToDate(dateKey) {
+  const [y, m] = dateKey.split("-").map(Number);
+  calendarViewDate = new Date(y, m - 1, 1);
+  calendarSelectedKey = dateKey;
+  renderCalendarView();
 }
 
 function renderCalendarView() {
@@ -7640,11 +8274,7 @@ function renderCalendarView() {
   const startOffset = firstDay.getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-  const byDate = {};
-  getCalendarDueDateItems().forEach((item) => {
-    const dateKey = item.dueDate.slice(0, 10);
-    (byDate[dateKey] = byDate[dateKey] || []).push(item);
-  });
+  const byDate = calendarItemsByDate();
 
   container.innerHTML = "";
   ["S", "M", "T", "W", "T", "F", "S"].forEach((l) => {
@@ -7659,14 +8289,14 @@ function renderCalendarView() {
     container.appendChild(empty);
   }
 
-  const now = new Date();
-  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayKey = calendarDateKey(new Date());
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const cell = document.createElement("div");
     cell.className = "calendar-cell";
     if (dateKey === todayKey) cell.classList.add("calendar-today");
+    if (dateKey === calendarSelectedKey) cell.classList.add("calendar-selected");
     const dayItems = byDate[dateKey] || [];
     cell.innerHTML = `<div class="calendar-day-num">${d}</div>` +
       (dayItems.length
@@ -7677,32 +8307,93 @@ function renderCalendarView() {
         : "");
     if (dayItems.length) {
       cell.classList.add("calendar-has-items");
-      cell.addEventListener("click", () => showCalendarDayTasks(dateKey, dayItems));
+      cell.addEventListener("click", () => { calendarSelectedKey = dateKey; renderCalendarView(); });
     }
     container.appendChild(cell);
   }
+
+  // Deadline links fade out when there's nothing further in that direction.
+  const anchor = calendarSelectedKey || todayKey;
+  const keys = Object.keys(byDate);
+  document.getElementById("calendar-prev-deadline").disabled = !keys.some((k) => k < anchor);
+  document.getElementById("calendar-next-deadline").disabled = !keys.some((k) => k > anchor);
+
+  showCalendarDayTasks(calendarSelectedKey, calendarSelectedKey ? byDate[calendarSelectedKey] || [] : null);
 }
 
 function showCalendarDayTasks(dateKey, items) {
   const list = document.getElementById("calendar-day-list");
   const label = document.getElementById("calendar-day-label");
+  if (!dateKey) {
+    label.textContent = "Select a day";
+    list.innerHTML = "";
+    return;
+  }
   label.textContent = new Date(dateKey + "T00:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-  list.innerHTML = items.map((item) => {
+  const hasTime = (item) => (item.type === "board" ? board.hasDueTime : item.card.hasDueTime);
+  // Timed items first (in time order), then all-day ones.
+  const sorted = [...items].sort((a, b) => {
+    const ta = hasTime(a) ? a.dueDate.slice(11, 16) : "99";
+    const tb = hasTime(b) ? b.dueDate.slice(11, 16) : "99";
+    return ta.localeCompare(tb);
+  });
+  const timeHtml = (item) => {
+    if (!hasTime(item)) return "";
+    const [h, m] = item.dueDate.slice(11, 16).split(":").map(Number);
+    return `<span class="calendar-day-item-time">${new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span>`;
+  };
+  list.innerHTML = sorted.map((item, idx) => {
     if (item.type === "board") {
       return `
-        <div class="calendar-day-item calendar-day-item-board">
-          <div class="calendar-day-item-title">${board.emoji ? emojiHtml(board.emoji) + " " : ""}${escapeHtml(board.name)}</div>
-          <div class="calendar-day-item-col">📅 Board due date</div>
-        </div>
+        <button type="button" class="calendar-day-item calendar-day-item-board" data-idx="${idx}" title="Open board due date">
+          <div class="calendar-day-item-body">
+            <div class="calendar-day-item-title">${board.emoji ? emojiHtml(board.emoji) + " " : ""}${escapeHtml(board.name)}</div>
+            <div class="calendar-day-item-col">📅 Board due date</div>
+          </div>
+          ${timeHtml(item)}
+          <span class="calendar-day-item-chev">›</span>
+        </button>
       `;
     }
     return `
-      <div class="calendar-day-item">
-        <div class="calendar-day-item-title">${escapeHtml(item.card.title)}</div>
-        <div class="calendar-day-item-col">${escapeHtml(item.columnTitle)}</div>
-      </div>
+      <button type="button" class="calendar-day-item" data-idx="${idx}" title="Open card">
+        <div class="calendar-day-item-body">
+          <div class="calendar-day-item-title">${item.card.emoji ? emojiHtml(item.card.emoji) + " " : ""}${escapeHtml(item.card.title)}</div>
+          <div class="calendar-day-item-col">${escapeHtml(item.columnTitle)}</div>
+        </div>
+        ${timeHtml(item)}
+        <span class="calendar-day-item-chev">›</span>
+      </button>
     `;
   }).join("") || `<div class="calendar-day-empty">No tasks</div>`;
+  list.querySelectorAll(".calendar-day-item").forEach((el) => {
+    el.addEventListener("click", () => openCalendarItem(sorted[+el.dataset.idx]));
+  });
+}
+
+// A card entry opens that card; the board's own deadline opens the board
+// due-date popover (the calendar only ever shows the active board).
+function openCalendarItem(item) {
+  if (!item) return;
+  closeCalendarView();
+  if (item.type === "board") {
+    const badge = document.getElementById("board-due-badge");
+    const anchorEl = badge && badge.offsetParent ? badge : document.getElementById("board-title");
+    const rect = anchorEl.getBoundingClientRect();
+    openBoardDueDatePopover(board, rect.left, rect.bottom + 6);
+    return;
+  }
+  const col = board.columns.find((c) => c.cards.includes(item.card));
+  if (!col) return;
+  if (editingCard) saveAndCloseDetail();
+  openDetailModal(col.id, item.card);
+}
+
+function calendarJumpDeadline(dir) {
+  const anchor = calendarSelectedKey || calendarDateKey(new Date());
+  const keys = Object.keys(calendarItemsByDate()).sort();
+  const target = dir < 0 ? keys.filter((k) => k < anchor).pop() : keys.find((k) => k > anchor);
+  if (target) calendarGoToDate(target);
 }
 
 document.getElementById("btn-calendar").addEventListener("click", openCalendarView);
@@ -7717,6 +8408,15 @@ document.getElementById("calendar-prev").addEventListener("click", () => {
 document.getElementById("calendar-next").addEventListener("click", () => {
   calendarViewDate.setMonth(calendarViewDate.getMonth() + 1);
   renderCalendarView();
+});
+document.getElementById("calendar-today").addEventListener("click", () => calendarGoToDate(calendarDateKey(new Date())));
+document.getElementById("calendar-prev-deadline").addEventListener("click", () => calendarJumpDeadline(-1));
+document.getElementById("calendar-next-deadline").addEventListener("click", () => calendarJumpDeadline(1));
+// T = Today while the calendar is open (and nothing's being typed into).
+document.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "t" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (document.getElementById("calendar-overlay").classList.contains("hidden") || isTypingInField()) return;
+  calendarGoToDate(calendarDateKey(new Date()));
 });
 
 // ----- Labels management panel -----
@@ -7966,14 +8666,22 @@ function toggleUpcomingSidebar() {
 }
 function renderUpcomingSidebar() {
   const list = document.getElementById("upcoming-list");
-  const items = getAllCardsWithDueDates();
-  items.sort((a, b) => new Date(a.card.dueDate) - new Date(b.card.dueDate));
+  // Completed cards aren't "upcoming" (and every finished repeat-card
+  // ancestor used to sit here forever as overdue).
+  const items = [];
+  board.columns.forEach((col) => col.cards.forEach((card) => {
+    if (card.dueDate && !card.completed) items.push({ card, columnId: col.id, columnTitle: col.title });
+  }));
+  // Date-only strings ("2026-11-02") parse as UTC midnight but date-times
+  // ("2026-11-01T20:00") as local time - compare both as local.
+  const dueMs = (c) => new Date(c.hasDueTime ? c.dueDate : c.dueDate.slice(0, 10) + "T00:00:00").getTime();
+  items.sort((a, b) => dueMs(a.card) - dueMs(b.card));
   if (!items.length) {
     list.innerHTML = `<div class="upcoming-empty">No upcoming due dates.</div>`;
     return;
   }
-  list.innerHTML = items.map(({ card, columnTitle }) => `
-    <div class="upcoming-item">
+  list.innerHTML = items.map(({ card, columnId, columnTitle }) => `
+    <div class="upcoming-item" data-card-id="${card.id}" data-column-id="${escapeHtml(columnId)}" title="Open card">
       <div class="upcoming-item-title">${escapeHtml(card.title)}</div>
       <div class="upcoming-item-meta">
         <span class="due-badge ${dueDateColorClass(card.dueDate, card.hasDueTime)}">${formatDueDate(card.dueDate, card.hasDueTime)}</span>
@@ -7981,6 +8689,14 @@ function renderUpcomingSidebar() {
       </div>
     </div>
   `).join("");
+  list.querySelectorAll(".upcoming-item").forEach((el) => {
+    el.addEventListener("click", () => {
+      const card = findCard(el.dataset.cardId, el.dataset.columnId);
+      if (!card) return;
+      if (editingCard) saveAndCloseDetail();
+      openDetailModal(el.dataset.columnId, card);
+    });
+  });
 }
 document.getElementById("btn-sidebar").addEventListener("click", toggleUpcomingSidebar);
 document.getElementById("upcoming-close").addEventListener("click", toggleUpcomingSidebar);
@@ -8090,6 +8806,11 @@ function onDocMouseUp(e) {
         const cardEls = Array.from(container.querySelectorAll(".card:not(.inline-add-card)"));
         if (insertIndex >= cardEls.length) container.appendChild(dragState.cardEl);
         else container.insertBefore(dragState.cardEl, cardEls[insertIndex]);
+        // The moved element's listeners were built with its OLD column id
+        // baked in (buildCardEl closure) - so after a cross-column drag,
+        // click/×/right-click/Ctrl+C all looked in the wrong column and did
+        // nothing. Rebuild it for its new column.
+        if (target.status !== dragState.fromStatus) patchCard(target.status, dragState.id);
         updateCompletionButton();
         saveBoard();
       }
@@ -9059,5 +9780,26 @@ boardEl.addEventListener("mousemove", (e) => {
 });
 revealBoardScrollbar();
 
+// The window starts hidden (see tauri.conf.json and the inline fallback in
+// index.html) and is shown here once the first full render is done. The
+// native window background is set to the theme's body color first, so even
+// the very first composited frame is the right color instead of default
+// white/black. Idempotent - called again from loadAppData's .finally() so a
+// startup error still shows the window right away.
+let windowRevealed = false;
+function revealWindow() {
+  if (windowRevealed) return;
+  windowRevealed = true;
+  try {
+    const win = window.__TAURI__.window.getCurrentWindow();
+    const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
+    const show = () => win.show().then(() => win.setFocus()).catch(() => {});
+    if (m && m.length >= 3) win.setBackgroundColor([+m[0], +m[1], +m[2], 255]).catch(() => {}).finally(show);
+    else show();
+  } catch (e) {
+    // Not running under Tauri (or API missing) - nothing to show.
+  }
+}
+
 resetAddBoardArea();
-loadAppData();
+loadAppData().finally(revealWindow);

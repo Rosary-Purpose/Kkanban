@@ -167,22 +167,26 @@ body {
   flex: 1;
   max-width: 360px;
   margin-left: 8px;
-  position: relative;
-}
-#search-input {
-  width: 100%;
-  padding: 7px 30px 7px 10px;
+  /* The wrapper is the visible box; input, clear and filter sit side by side
+     inside it, so typed text always stops before the buttons. */
+  display: flex;
+  align-items: center;
   border-radius: 6px;
   border: 1px solid var(--border-color);
   background: var(--bg-input);
+}
+#search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 4px 7px 10px;
+  border: none;
+  outline: none;
+  background: none;
   color: var(--text-primary);
   font-size: 13px;
 }
 .search-clear-btn {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex-shrink: 0;
   background: none;
   border: none;
   color: var(--text-muted);
@@ -498,6 +502,19 @@ body {
 }
 #wb-page-picker-add:hover { background: var(--bg-hover); }
 #wb-page-picker-add:disabled { opacity: 0.4; cursor: default; }
+#wb-export-menu {
+  position: fixed; z-index: 2000;
+  background: var(--bg-modal); border: 1px solid var(--border-color); border-radius: 8px;
+  padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+  width: max-content; min-width: 170px;
+  display: flex; flex-direction: column;
+}
+.wb-export-menu-item {
+  padding: 7px 10px; border-radius: 4px; font-size: 13px; text-align: left;
+  cursor: pointer; color: var(--text-primary); background: none; border: none;
+}
+.wb-export-menu-item:hover { background: var(--bg-hover); }
+.wb-export-menu-sep { height: 1px; background: var(--border-color); margin: 4px 2px; }
 #whiteboard-toolbar {
   display: flex;
   align-items: center;
@@ -950,7 +967,7 @@ body {
 
 /* ---------- Shared modal basics ---------- */
 .hidden { display: none !important; }
-#detail-overlay, #calendar-overlay, #labels-overlay, #settings-overlay, #background-overlay, #about-overlay, #archived-cards-overlay, #archived-boards-overlay, #pomodoro-overlay {
+#detail-overlay, #calendar-overlay, #labels-overlay, #settings-overlay, #background-overlay, #about-overlay, #changelog-overlay, #archived-cards-overlay, #archived-boards-overlay, #pomodoro-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
@@ -959,7 +976,7 @@ body {
   justify-content: center;
   z-index: 1500;
 }
-#detail-modal, #calendar-modal, #labels-modal, #settings-modal, #background-modal, #about-modal, #archived-cards-modal, #archived-boards-modal, #pomodoro-modal {
+#detail-modal, #calendar-modal, #labels-modal, #settings-modal, #background-modal, #about-modal, #changelog-modal, #archived-cards-modal, #archived-boards-modal, #pomodoro-modal {
   background: var(--bg-modal);
   color: var(--text-primary);
   padding: 20px;
@@ -969,7 +986,32 @@ body {
   overflow-y: auto;
 }
 #detail-modal { width: 1010px; max-width: 92vw; }
-#settings-modal { width: 380px; }
+/* Expanding "More info" can push Settings past max-height, and a scrollbar
+   that only appears then steals width and reflows every line above it.
+   A permanently reserved gutter (on both edges, so the content stays
+   centered - horizontal padding trimmed by the 8px gutter to compensate)
+   keeps the content width identical whether or not it scrolls. */
+#settings-modal {
+  width: 380px; padding: 20px 12px;
+  scrollbar-gutter: stable both-edges;
+}
+#settings-modal::-webkit-scrollbar { width: 8px; }
+#settings-modal::-webkit-scrollbar-track { background: transparent; }
+#settings-modal::-webkit-scrollbar-thumb { background-color: var(--border-color); border-radius: 4px; }
+#settings-version-btn {
+  margin-left: 8px; padding: 1px 7px; vertical-align: 1px;
+  font-size: 11px; font-weight: 500; color: var(--text-muted);
+  background: var(--bg-hover); border: 1px solid var(--border-color); border-radius: 10px; cursor: pointer;
+}
+#settings-version-btn:hover { color: var(--text-primary); background: var(--bg-hover-strong); }
+#changelog-modal { width: 420px; max-width: 92vw; }
+.changelog-entry { padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.changelog-entry:first-of-type { border-top: none; padding-top: 0; }
+.changelog-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.changelog-version { font-weight: 700; font-size: 13px; }
+.changelog-title { font-size: 13px; color: var(--text-secondary); }
+.changelog-date { margin-left: auto; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.changelog-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
 #background-modal { width: 320px; }
 #about-modal { width: 380px; }
 #archived-cards-modal { width: 640px; max-width: 92vw; }
@@ -982,8 +1024,8 @@ body {
   font-size: 18px; cursor: pointer; line-height: 1; z-index: 5;
 }
 .modal-close-btn:hover { color: var(--text-primary); }
-#detail-modal h4, #labels-modal h4, #settings-modal h4, #background-modal h4, #about-modal h4, #archived-cards-modal h4, #archived-boards-modal h4 { margin: 0 0 14px; }
-#detail-title, #detail-description, #checklist-input {
+#detail-modal h4, #labels-modal h4, #settings-modal h4, #background-modal h4, #about-modal h4, #changelog-modal h4, #archived-cards-modal h4, #archived-boards-modal h4 { margin: 0 0 14px; }
+#detail-title, #detail-description {
   width: 100%;
   padding: 8px;
   border-radius: 6px;
@@ -995,7 +1037,6 @@ body {
   font-size: 14px;
 }
 #detail-title::placeholder, #detail-description::placeholder, #checklist-input::placeholder { color: var(--text-faint); }
-#checklist-input { padding: 3px 8px; margin-bottom: 0; }
 #detail-title { font-size: 15px; font-weight: 700; }
 
 /* ---------- Card detail: header row (emoji + title) ---------- */
@@ -1243,17 +1284,46 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 :root[data-theme="lavender"] input[type="time"]::-webkit-calendar-picker-indicator { filter: none; }
 
 /* ---------- Checklist ---------- */
-.checklist-item { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.checklist-item span { flex: 1; font-size: 13px; }
-.checklist-item .checklist-drag-handle { flex: 0 0 auto; cursor: grab; color: var(--text-faint); font-size: 13px; padding: 2px; }
+.checklist-item { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+.checklist-item .checklist-check { flex: 0 0 auto; margin: 3px 0 0; }
+/* Fixed width so the add row's + lines up exactly with the x above it. */
+.checklist-item .checklist-remove, #checklist-add-btn { flex: 0 0 auto; width: 20px; line-height: 18px; padding: 0; text-align: center; }
+.checklist-add-row .checklist-check { flex: 0 0 auto; margin: 3px 0 0; }
+.checklist-item span { flex: 1; font-size: 13px; line-height: 18px; }
+.checklist-item .checklist-drag-handle, .checklist-add-row .checklist-drag-handle { flex: 0 0 auto; cursor: grab; color: var(--text-faint); font-size: 13px; line-height: 18px; padding: 0 2px; }
+.checklist-item .checklist-text { cursor: text; border-radius: 4px; padding: 2px 4px; margin: -2px -4px; word-break: break-word; }
+.checklist-item .checklist-text:hover { background: var(--bg-hover); }
+/* Same box as .checklist-text (font, line-height, padding, negative margin)
+   so clicking to edit moves nothing; the outline is an inset shadow (takes
+   no space) and the height follows the content (autoGrowChecklistEdit). */
+.checklist-edit-input {
+  flex: 1; min-width: 0; display: block;
+  font-family: inherit; font-size: 13px; line-height: 18px; color: var(--text-primary);
+  padding: 2px 4px; margin: -2px -4px; border: none; border-radius: 4px;
+  background: var(--bg-input); box-shadow: inset 0 0 0 1px var(--accent);
+  resize: none; overflow: hidden; outline: none; word-break: break-word;
+}
 .checklist-done { text-decoration: line-through; color: var(--text-muted); }
 .checklist-remove { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 15px; }
 .checklist-item-ghost { position: fixed; pointer-events: none; opacity: 0.85; z-index: 1000; box-shadow: 0 6px 16px rgba(0,0,0,0.5); margin: 0; background: var(--bg-card); padding: 4px 6px; border-radius: 6px; }
 .checklist-item-dragging-source { opacity: 0.3; }
 .checklist-item-drop-indicator { height: 2px; background: var(--accent); border-radius: 1px; margin-bottom: 6px; }
-.checklist-add-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; margin-bottom: 20px; }
-.checklist-add-row input { margin-bottom: 0; flex: 1; }
-.checklist-add-row button { background: var(--bg-hover-strong); border: none; color: var(--text-secondary); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+/* The add row uses an item row's exact columns: hidden handle + checkbox
+   slots, the field spanning the text column (same box as the edit field),
+   and a + in the x column - so a new item lands right where it was typed. */
+.checklist-add-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; margin-bottom: 20px; }
+.checklist-add-row .checklist-slot { visibility: hidden; }
+#checklist-input {
+  flex: 1; min-width: 0; display: block;
+  font-family: inherit; font-size: 13px; line-height: 18px; color: var(--text-primary);
+  padding: 2px 4px; margin: -2px -4px; border: none; border-radius: 4px;
+  background: var(--bg-input); box-shadow: inset 0 0 0 1px var(--border-color);
+  resize: none; overflow: hidden; outline: none;
+}
+#checklist-input:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+#checklist-add-btn { font-size: 17px; border-radius: 4px; }
+#checklist-add-btn.ready { color: var(--accent); }
+#checklist-add-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
 
 /* ---------- Comments ---------- */
 .comment-item { background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 6px 8px 8px; margin-bottom: 8px; }
@@ -1307,7 +1377,20 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 #context-menu { max-height: 80vh; overflow-y: auto; }
 
 /* ---------- Filter (header button + panel) ---------- */
-#btn-filter { margin-left: 4px; }
+#btn-filter {
+  flex-shrink: 0;
+  align-self: stretch;
+  background: none;
+  border: none;
+  border-left: 1px solid var(--border-color);
+  border-radius: 0 5px 5px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#btn-filter:hover { background: var(--bg-hover); }
 #btn-filter.filter-active { color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent); }
 #context-menu.filter-panel { min-width: 200px; max-width: 280px; }
 #context-menu.filter-panel .label-picker-row { padding: 6px 8px; }
@@ -1585,13 +1668,36 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 .calendar-header { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 12px; }
 .calendar-header button { background: none; border: none; color: var(--text-secondary); font-size: 16px; cursor: pointer; }
 #calendar-month-label { font-size: 14px; font-weight: 600; min-width: 130px; text-align: center; }
-.calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 14px; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 10px; }
 .calendar-dow { text-align: center; font-size: 11px; color: var(--text-muted); padding: 4px 0; }
 .calendar-cell { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 6px; font-size: 12px; color: var(--text-secondary); }
 .calendar-cell-empty { visibility: hidden; }
 .calendar-today { outline: 1px solid var(--accent); }
 .calendar-has-items { cursor: pointer; background: var(--bg-hover); }
 .calendar-has-items:hover { background: var(--bg-hover-strong); }
+/* The day whose list is showing - filled so a deadline jump shows where it landed. */
+.calendar-selected, .calendar-selected:hover { background: var(--accent); color: #fff; }
+.calendar-selected .calendar-dot { background: #fff; }
+.calendar-selected .calendar-dot-board { background: #f08c00; box-shadow: 0 0 0 1px #fff; }
+/* Today + previous/next deadline row, between two thin dividers. */
+.calendar-nav {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border-top: 1px solid var(--border-color); padding: 10px 0; margin-bottom: 0;
+}
+.calendar-deadline-link {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: none; border: none; padding: 4px 6px; border-radius: 5px; cursor: pointer;
+  font-family: inherit; font-size: 12px; color: var(--text-muted);
+}
+.calendar-deadline-link .calendar-flag { color: #f08c00; }
+.calendar-deadline-link:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.calendar-deadline-link:disabled { opacity: 0.35; cursor: default; }
+#calendar-today {
+  height: 26px; padding: 0 14px; font-size: 12px; font-family: inherit; cursor: pointer;
+  color: var(--text-secondary); background: var(--bg-hover);
+  border: 1px solid var(--border-color); border-radius: 13px;
+}
+#calendar-today:hover { background: var(--bg-hover-strong); color: var(--text-primary); }
 .calendar-dot-row { display: flex; gap: 2px; margin-top: 2px; }
 .calendar-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
 /* Distinguishes the board's own due date from card due dates at a glance,
@@ -1599,7 +1705,16 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 .calendar-dot-board { background: #f08c00; }
 .calendar-day-panel { border-top: 1px solid var(--border-color); padding-top: 10px; }
 .calendar-day-label { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
-.calendar-day-item { background: var(--bg-card); border-radius: 6px; padding: 8px; margin-bottom: 6px; }
+.calendar-day-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  background: var(--bg-card); color: var(--text-primary); border: none; border-radius: 6px;
+  padding: 8px; margin-bottom: 6px; font-family: inherit; cursor: pointer;
+}
+.calendar-day-item:hover { filter: brightness(1.15); }
+.calendar-day-item-body { flex: 1; min-width: 0; }
+.calendar-day-item-time { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.calendar-day-item-chev { color: var(--text-faint); font-size: 16px; line-height: 1; }
+.calendar-day-item:hover .calendar-day-item-chev { color: var(--text-primary); }
 .calendar-day-item-board { border-left: 3px solid #f08c00; }
 .calendar-day-item-title { font-size: 13px; }
 .calendar-day-item-col { font-size: 11px; color: var(--text-muted); margin-top: 2px; }

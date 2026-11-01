@@ -39,7 +39,24 @@ fn save_data(app: tauri::AppHandle, data: String) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(path, data).map_err(|e| e.to_string())
+    // Write to a sibling temp file and rename it over the real one, so a
+    // crash or power loss mid-write can never leave a truncated data file -
+    // the rename either happens whole or not at all.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+// The data file exists but couldn't be read/parsed. Rather than letting the
+// frontend's fresh default board overwrite it, move it aside (timestamped,
+// next to where it was) so it can be inspected or recovered by hand.
+// Returns the new path for the frontend to show the user.
+#[tauri::command]
+fn quarantine_data_file(app: tauri::AppHandle, stamp: String) -> Result<String, String> {
+    let path = full_path(&app)?;
+    let dest = path.with_file_name(format!("kkanban-data.unreadable-{}.json", stamp));
+    fs::rename(&path, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -83,6 +100,15 @@ fn write_text_file(path: String, data: String) -> Result<(), String> {
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+// Same arbitrary-user-chosen-path deal as write_text_file, but for binary
+// output (a rasterized whiteboard PNG) - the frontend can only hand IPC a
+// string, so the bytes travel as base64 and get decoded back here.
+#[tauri::command]
+fn write_binary_file(path: String, data_base64: String) -> Result<(), String> {
+    let bytes = STANDARD.decode(data_base64).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
 // Daily automatic backup: Documents/kkanban/backups/kkanban-auto-<date>.json,
@@ -275,6 +301,8 @@ pub fn run() {
             get_data_path,
             write_text_file,
             read_text_file,
+            write_binary_file,
+            quarantine_data_file,
             auto_backup,
             save_background_image,
             load_background_image,
