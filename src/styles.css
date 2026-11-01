@@ -839,6 +839,9 @@ body {
 .due-orange { background: #f08c00; color: #ffffff; }
 .due-blue { background: #1971c2; color: #ffffff; }
 .due-overdue { background: #000000; color: #ff4d4d; }
+/* Clicking the pill opens the quick due-date popup (see onDocMouseUp). */
+.card-due-pill { cursor: pointer; }
+.card-due-pill:hover { box-shadow: 0 0 0 2px rgba(255,255,255,0.55), 0 2px 4px rgba(0,0,0,0.35); }
 .due-badge.due-completed { background: var(--bg-hover-strong); color: var(--text-faint); text-decoration: line-through; box-shadow: none; }
 .board-due-badge { font-size: 13px; font-weight: 700; padding: 5px 12px; border-radius: 6px; white-space: nowrap; margin-left: 10px; cursor: pointer; }
 .board-due-badge.due-red { background: #e03131; color: #ffffff; }

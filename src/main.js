@@ -6569,7 +6569,7 @@ function buildCardEl(columnId, card) {
   const checkedCount = (card.checklist || []).filter((i) => i.done).length;
   const totalCount = (card.checklist || []).length;
   const dueBadge = card.dueDate
-    ? `<span class="due-badge ${card.completed ? "due-completed" : dueDateColorClass(card.dueDate, card.hasDueTime)}"${card.repeat ? ` title="Repeats ${REPEAT_NAMES[card.repeat].toLowerCase()}"` : ""}>${card.completed ? "✅ " : ""}${card.repeat ? REPEAT_ICON_SVG + " " : ""}${formatDueDate(card.dueDate, card.hasDueTime)}</span>`
+    ? `<span class="due-badge card-due-pill ${card.completed ? "due-completed" : dueDateColorClass(card.dueDate, card.hasDueTime)}" title="Change due date${card.repeat ? ` (repeats ${REPEAT_NAMES[card.repeat].toLowerCase()})` : ""}">${card.completed ? "✅ " : ""}${card.repeat ? REPEAT_ICON_SVG + " " : ""}${formatDueDate(card.dueDate, card.hasDueTime)}</span>`
     : "";
 
   const labelIds = card.labelIds || [];
@@ -7934,6 +7934,7 @@ function openDueDatePopover(columnId, cardId, x, y) {
     if (!dateVal) {
       card.dueDate = null;
       card.hasDueTime = false;
+      card.repeat = null; // same as the card view: no date, no repeat
     } else if (timeToggle.checked && timeInput.value) {
       card.dueDate = `${dateVal}T${timeInput.value}`;
       card.hasDueTime = true;
@@ -7941,7 +7942,11 @@ function openDueDatePopover(columnId, cardId, x, y) {
       card.dueDate = dateVal;
       card.hasDueTime = false;
     }
-    render();
+    // Just this card, not a full render() - that resets every column's
+    // scroll position, which is jarring when the popup came from a card
+    // partway down a long column.
+    patchCard(columnId, cardId);
+    if (!document.getElementById("upcoming-sidebar")?.classList.contains("hidden")) renderUpcomingSidebar();
     saveBoard();
   }
 
@@ -8719,7 +8724,10 @@ function onCardMouseDown(e, columnId, card, cardEl) {
   // also blocking a plain click on the checklist ITEM TEXT from opening
   // the card, same as clicking any other inert part of the card does.
   if (e.target.closest(".card-checklist-preview-check")) return;
-  dragState = { id: card.id, fromStatus: columnId, startX: e.clientX, startY: e.clientY, dragging: false, ghostEl: null, indicatorEl: null, dropTarget: null, cardEl };
+  // A press on the due pill still drags the card if the mouse moves; a
+  // plain click on it opens the quick due-date popup instead of the card.
+  const pillEl = e.target.closest(".card-due-pill");
+  dragState = { id: card.id, fromStatus: columnId, startX: e.clientX, startY: e.clientY, dragging: false, ghostEl: null, indicatorEl: null, dropTarget: null, cardEl, pillEl };
   document.addEventListener("mousemove", onDocMouseMove);
   document.addEventListener("mouseup", onDocMouseUp);
 }
@@ -8821,6 +8829,11 @@ function onDocMouseUp(e) {
         saveBoard();
       }
     }
+  } else if (dragState.pillEl) {
+    const rect = dragState.pillEl.getBoundingClientRect();
+    // Right-aligned under the pill (the popup is 220px wide; the pill sits
+    // at the card's right edge, so left-aligning would run off the card).
+    openDueDatePopover(dragState.fromStatus, dragState.id, Math.max(8, rect.right - 220), rect.bottom + 6);
   } else {
     const card = findCard(dragState.id, dragState.fromStatus);
     if (card) openDetailModal(dragState.fromStatus, card);

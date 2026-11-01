@@ -12,6 +12,7 @@ export const CHANGELOG = [
     items: [
       "Whiteboard export to PNG / SVG",
       "Click a checklist item's text to edit it in place",
+      "Click a card's due date pill to change the date or time without opening the card",
       "Calendar: Today button (or T), previous/next deadline jumps, and clicking an entry opens its card or the board's due date",
       "Checklist \"Add item\" box lines up with the items, with a + in place of the Add button",
       "Pasting several lines into the checklist adds one item per line",
