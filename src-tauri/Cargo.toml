@@ -1,6 +1,6 @@
 [package]
 name = "kkanban"
-version = "1.3.0"
+version = "1.4.0"
 description = "A Tauri desktop kanban board with labels, checklists, due dates, and a built-in Pomodoro timer"
 authors = ["Rain Cow🔰🐽🥛"]
 edition = "2021"

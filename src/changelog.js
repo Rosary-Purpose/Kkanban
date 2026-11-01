@@ -8,6 +8,7 @@
 export const CHANGELOG = [
   {
     version: "1.4.0",
+    date: "2026-11-01",
     title: "Complete & move",
     items: [
       "Complete → next column and Complete → Complete column, from a card's right-click menu or the ▾ beside Mark as Complete",
