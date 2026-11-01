@@ -185,6 +185,7 @@ body {
   color: var(--text-primary);
   font-size: 13px;
 }
+.search-count { flex-shrink: 0; font-size: 11px; color: var(--text-muted); padding: 0 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .search-clear-btn {
   flex-shrink: 0;
   background: none;
@@ -851,6 +852,15 @@ body {
 .card-labels-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .card-label-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
 
+/* Search: matched text highlighted on the card, a ring on a matching
+   label, and a "where it matched" line when the match isn't visible. */
+.card mark.search-mark { background: rgba(255, 212, 59, 0.38); color: inherit; border-radius: 2px; padding: 0 1px; }
+.card-label-pill.search-hit { box-shadow: 0 0 0 2px #ffd43b; }
+.card-search-hint {
+  margin-top: 6px; font-size: 11.5px; line-height: 1.4; word-break: break-word;
+  background: rgba(0,0,0,0.18); border-radius: 4px; padding: 4px 6px;
+}
+.card-search-hint b { font-weight: 600; opacity: 0.7; }
 .card-desc-preview {
   font-size: 12px;
   color: inherit;

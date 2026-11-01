@@ -693,6 +693,7 @@ function patchCard(columnId, cardId) {
   const existing = document.querySelector(`.card[data-id="${cardId}"]`);
   if (!existing) return;
   const newEl = buildCardEl(columnId, card);
+  decorateCardForSearch(newEl, card);
   // Re-checked rather than copied over, so e.g. completing a card while
   // "Hide completed" is on hides it right away.
   if (!(matchesSearch(card) && matchesCardFilter(card))) newEl.style.display = "none";
@@ -6215,20 +6216,88 @@ boardTitleEl.addEventListener("click", () => {
 
 // ----- Search -----
 
+// Searches the title, description, checklist items, notes (comments) and
+// label names.
+function cardLabelNames(card) {
+  return (card.labelIds || []).map((id) => getLabel(id)).filter(Boolean).map((l) => l.name);
+}
 function matchesSearch(card) {
   if (!searchQuery) return true;
-  const text = [card.title, htmlToPlainText(card.description), ...(card.checklist || []).map((i) => i.text)]
-    .join(" ")
-    .toLowerCase();
+  const text = [
+    card.title,
+    htmlToPlainText(card.description),
+    ...(card.checklist || []).map((i) => i.text),
+    ...(card.comments || []).map((c) => c.text),
+    ...cardLabelNames(card),
+  ].join("\n").toLowerCase();
   return text.includes(searchQuery);
 }
+// Escaped text with every occurrence of the query wrapped in <mark>.
+function highlightSearch(text) {
+  if (!searchQuery) return escapeHtml(text);
+  const lower = text.toLowerCase();
+  let out = "", i = 0, at;
+  while ((at = lower.indexOf(searchQuery, i)) !== -1) {
+    out += escapeHtml(text.slice(i, at)) + `<mark class="search-mark">${escapeHtml(text.slice(at, at + searchQuery.length))}</mark>`;
+    i = at + searchQuery.length;
+  }
+  return out + escapeHtml(text.slice(i));
+}
+// A short window of text around the first match, for the hint line.
+function searchSnippet(text) {
+  const at = text.toLowerCase().indexOf(searchQuery);
+  const start = Math.max(0, at - 24);
+  const end = Math.min(text.length, at + searchQuery.length + 30);
+  return (start > 0 ? "…" : "") + highlightSearch(text.slice(start, end)) + (end < text.length ? "…" : "");
+}
+// Applies (or removes, with an empty query) the search decoration on one
+// card element: highlighted title/description, ringed matching labels, and
+// a "where it matched" line when the match is somewhere not visible on the
+// card - a note, a checklist item, or past the 2-line description preview.
+function decorateCardForSearch(el, card) {
+  const titleEl = el.querySelector(".title-text");
+  if (titleEl) titleEl.innerHTML = highlightSearch(card.title);
+  const descPlain = htmlToPlainText(card.description);
+  const descEl = el.querySelector(".card-desc-preview");
+  if (descEl) descEl.innerHTML = highlightSearch(descPlain);
+  el.querySelectorAll(".card-label-pill[data-label-id]").forEach((pill) => {
+    const l = getLabel(pill.dataset.labelId);
+    pill.classList.toggle("search-hit", !!(searchQuery && l && l.name.toLowerCase().includes(searchQuery)));
+  });
+  const oldHint = el.querySelector(".card-search-hint");
+  if (oldHint) oldHint.remove();
+  if (!searchQuery || card.title.toLowerCase().includes(searchQuery)) return;
+  const has = (t) => t && t.toLowerCase().includes(searchQuery);
+  let where = null;
+  const descAt = descPlain.toLowerCase().indexOf(searchQuery);
+  if (descAt > 70) where = { kind: "📝 Description", text: descPlain };
+  else if (descAt === -1) {
+    const item = (card.checklist || []).find((i) => has(i.text));
+    const note = !item && (card.comments || []).find((c) => has(c.text));
+    if (item) where = { kind: "☑ Checklist", text: item.text };
+    else if (note) where = { kind: "💬 Notes", text: note.text };
+  }
+  if (!where) return;
+  const hint = document.createElement("div");
+  hint.className = "card-search-hint";
+  hint.innerHTML = `<b>${where.kind}:</b> ${searchSnippet(where.text)}`;
+  const topRow = el.querySelector(".card-top-row");
+  if (topRow) topRow.after(hint);
+}
 function applySearchFilter() {
+  let shown = 0;
   document.querySelectorAll(".card:not(.inline-add-card)").forEach((el) => {
     const columnId = el.closest(".column")?.dataset.columnId;
     const card = findCard(el.dataset.id, columnId);
     if (!card) return;
-    el.style.display = matchesSearch(card) && matchesCardFilter(card) ? "" : "none";
+    const visible = matchesSearch(card) && matchesCardFilter(card);
+    el.style.display = visible ? "" : "none";
+    if (visible) shown++;
+    decorateCardForSearch(el, card);
   });
+  const countEl = document.getElementById("search-count");
+  countEl.textContent = `${shown} card${shown === 1 ? "" : "s"}`;
+  countEl.classList.toggle("hidden", !searchQuery);
   updateFilterButton();
 }
 
@@ -6596,7 +6665,7 @@ function buildCardEl(columnId, card) {
     ? `<div class="card-labels-row">${labelIds
         .map((id) => getLabel(id))
         .filter(Boolean)
-        .map((l) => `<span class="card-label-pill" style="background:${l.color};color:${contrastTextColor(l.color)};border:1px solid ${darkenForOutline(l.color)}">${l.emoji ? emojiHtml(l.emoji) + " " : ""}${escapeHtml(l.name)}</span>`)
+        .map((l) => `<span class="card-label-pill" data-label-id="${l.id}" style="background:${l.color};color:${contrastTextColor(l.color)};border:1px solid ${darkenForOutline(l.color)}">${l.emoji ? emojiHtml(l.emoji) + " " : ""}${escapeHtml(l.name)}</span>`)
         .join("")}</div>`
     : "";
 

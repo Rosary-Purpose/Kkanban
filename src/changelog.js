@@ -9,10 +9,11 @@ export const CHANGELOG = [
   {
     version: "1.3.0",
     date: "2026-11-01",
-    title: "Quick checklist add & shortcuts",
+    title: "Search, quick checklist add & shortcuts",
     items: [
       "Hover a card for \"Add checklist item +\" to add checklist items without opening it",
       "Keyboard shortcuts list (Settings, or press ?)",
+      "Search also matches notes and label names, highlights matches, shows where each card matched, and counts results",
       "Checklist add box placeholder now reads \"Checklist item\"",
       "Fix: Undo for a deleted card or column did nothing if its board was archived in the meantime",
     ],
