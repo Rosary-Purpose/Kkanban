@@ -16,7 +16,7 @@ A desktop kanban board built with [Tauri](https://tauri.app/) — vanilla HTML/C
 - **Rich-text descriptions** — bold/italic/underline/strikethrough, headings, lists, links, font size, emoji insertion, markdown paste support
 - **Checklists** — per-card checklists with drag-to-reorder items, plus a live checklist preview right on the board card (check items off without opening the card)
 - **Calendar view** — see every card with a due date laid out by month
-- **Due-time alarms** — Windows notifications when a timed card or board is due, with a button that opens kkanban straight to that card
+- **Notifications** — Windows notifications when a card or board deadline arrives (all-day deadlines at a time you choose), optional reminders before the deadline, snooze, and a "While you were away" list of anything missed while kkanban was closed. Can start with Windows, minimized.
 - **Whiteboard** — a per-board sketch canvas (up to 10 pages each) for flowcharts and planning:
   - rectangles, ellipses, diamonds and block arrows, each with a color and a filled/outline toggle, plus text labels inside any of them
   - freehand pen with colors and widths, and an eraser that removes whole strokes or just the section between line crossings

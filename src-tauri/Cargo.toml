@@ -36,6 +36,8 @@ windows = { version = "0.61", features = [
     "Foundation_Collections",
     "Win32_UI_Shell",
 ] }
+# The "Start kkanban when Windows starts" Run entry (see startup.rs).
+windows-registry = "0.5"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

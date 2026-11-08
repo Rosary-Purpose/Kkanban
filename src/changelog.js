@@ -7,6 +7,23 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.5.0",
+    title: "Notifications",
+    items: [
+      "Fix: notifications for deadlines with a time were never actually scheduled with Windows",
+      "Deadlines with a date but no time now notify too, at the Default notification time (9:00 AM unless changed)",
+      "Notifications missed while kkanban was closed or the PC was off show in a \"While you were away\" window when it opens",
+      "🔔 in the header lists missed and snoozed notifications: open, complete, snooze or dismiss each one",
+      "Snooze for 30 minutes, 3 hours or until tomorrow, from the list or from the Windows notification",
+      "Several all-day deadlines on the same day come as one notification (\"Due today: 3 deadlines\")",
+      "Settings: one Allow notifications switch, with Windows notifications, Pomodoro, Default notification time and Reminder under it",
+      "Heads-up is now called Reminder (\"Reminder 1 hour before deadline\")",
+      "Due date pickers say when the notification goes off",
+      "Settings warns when Windows is blocking kkanban's notifications, and can send a test notification",
+      "Start kkanban when Windows starts (on by default), minimized in the taskbar",
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-11-01",
     title: "Complete & move",

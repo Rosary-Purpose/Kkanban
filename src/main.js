@@ -566,8 +566,13 @@ function updateDetailDueTimeVisibility() {
   document.getElementById("detail-repeat-btn").classList.toggle("hidden", !hasDate);
   detailDueTime.classList.toggle("hidden", !showTime);
   if (!showTime) detailDueTimeConfirmBtn.classList.add("hidden");
-  syncDueAlarmHint(document.getElementById("detail-alarm-hint"), showTime);
+  refreshDetailAlarmHint();
 }
+function refreshDetailAlarmHint() {
+  const v = dueFieldsValue(detailDueDate.value, detailDueTimeToggle.checked, detailDueTime.value);
+  syncDueAlarmHint(document.getElementById("detail-alarm-hint"), v.dueDate, v.hasTime);
+}
+detailDueTime.addEventListener("input", refreshDetailAlarmHint);
 const detailCompleteBtn = document.getElementById("detail-complete-btn");
 const detailCompleteMoreBtn = document.getElementById("detail-complete-more");
 const commentsListEl = document.getElementById("comments-list");
@@ -994,7 +999,9 @@ async function loadAppData() {
   // referenced can run quietly in the background after the app is already
   // visible, rather than delaying first paint.
   wbSweepAssetIssues();
+  loadNotifStore();
   syncDueAlarms();
+  startNotifications();
   handlePendingOpenUrl();
   runAutoBackup();
 }
@@ -1043,6 +1050,7 @@ function saveBoard() {
     saveTimer = null;
     invoke("save_data", { data: JSON.stringify(appData) });
     syncDueAlarms();
+    renderNotifBell(); // a completed or re-dated card drops out of the list
   }, 300);
 }
 window.addEventListener("beforeunload", () => {
@@ -5650,54 +5658,156 @@ if (window.__TAURI__.app && window.__TAURI__.app.getVersion) {
   }).catch(() => {});
 }
 document.getElementById("settings-close").addEventListener("click", closeSettingsPanel);
-// ----- Windows notifications (due-date alarms, Pomodoro) -----
-// Off by default: nothing is handed to Windows until the user opts in under
-// Settings > Notifications. Due-date alarms are scheduled with Windows
-// itself (see src-tauri/src/alarms.rs), so they ring even while kkanban is
-// closed; Pomodoro notices are shown on the spot, since that timer only
-// runs while kkanban is open.
+// ----- Notifications (deadlines, reminders, Pomodoro) -----
+// "Allow notifications" (Settings) covers everything and is off by default.
+// Under it, "Windows notifications" hands each deadline to Windows' own
+// scheduler (see src-tauri/src/alarms.rs), so it shows even while kkanban is
+// closed. A deadline with a date but no time goes off at the "Default
+// notification time" on that date. Anything whose time passed while kkanban
+// wasn't running (closed, PC off or asleep) is kept as a missed
+// notification - see "Missed notifications" further down.
 
 const HEADSUP_UNIT_MS = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
 const HEADSUP_MAX_MS = 30 * HEADSUP_UNIT_MS.days;
 
+// (The reminder settings keep their old "dueHeadsUp*" names in the data
+// file so existing settings carry over.)
 function applyNotificationDefaults(data) {
   if (data.notificationsEnabled === undefined) data.notificationsEnabled = false;
-  if (data.dueAlarmsEnabled === undefined) data.dueAlarmsEnabled = true;
+  if (data.windowsNotificationsEnabled === undefined) data.windowsNotificationsEnabled = true;
+  delete data.dueAlarmsEnabled; // folded into "Allow notifications"
   if (data.dueHeadsUpEnabled === undefined) data.dueHeadsUpEnabled = true;
   if (data.dueHeadsUpAmount === undefined) data.dueHeadsUpAmount = 30;
   if (data.dueHeadsUpUnit === undefined) data.dueHeadsUpUnit = "minutes";
+  if (!/^\d{2}:\d{2}$/.test(data.defaultNotifyTime || "")) data.defaultNotifyTime = "09:00";
   if (data.pomodoroNotificationsEnabled === undefined) data.pomodoroNotificationsEnabled = true;
+  if (data.startWithWindows === undefined) data.startWithWindows = true;
 }
 
-function headsUpLabel() {
+function notificationsOn() {
+  return !!appData.notificationsEnabled;
+}
+function windowsNotificationsOn() {
+  return notificationsOn() && appData.windowsNotificationsEnabled !== false;
+}
+function reminderLeadMs() {
+  return appData.dueHeadsUpEnabled ? appData.dueHeadsUpAmount * HEADSUP_UNIT_MS[appData.dueHeadsUpUnit] : 0;
+}
+function reminderLabel() {
   const n = appData.dueHeadsUpAmount;
   const unit = appData.dueHeadsUpUnit;
   return `${n} ${n === 1 ? unit.slice(0, -1) : unit}`;
+}
+function formatClockTime(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function titleWithEmoji(emoji, text) {
   return emoji ? `${emoji} ${text}` : text;
 }
 
-// Every timed due date on a non-archived board (date-only ones never
-// ring), as the list Windows should have scheduled right now.
-function computeDueAlarms() {
-  if (!appData.notificationsEnabled || !appData.dueAlarmsEnabled) return [];
-  const leadMs = appData.dueHeadsUpEnabled ? appData.dueHeadsUpAmount * HEADSUP_UNIT_MS[appData.dueHeadsUpUnit] : 0;
-  const alarms = [];
-  function add(key, dueDate, name, where, url) {
-    const whenMs = new Date(dueDate).getTime();
-    if (!Number.isFinite(whenMs)) return;
-    alarms.push({ id: `alarm-${key}`, kind: "alarm", whenMs, title: `⏰ ${name}`, body: `Due now · ${where}`, url });
-    if (leadMs) alarms.push({ id: `headsup-${key}`, kind: "headsup", whenMs: whenMs - leadMs, title: `🔔 ${name}`, body: `Due in ${headsUpLabel()} · ${where}`, url });
-  }
+// When a deadline's notification goes off: its own time, or the default
+// notification time on its date.
+function deadlineNotifyMs(dueDate, hasTime) {
+  const ms = hasTime
+    ? new Date(dueDate).getTime()
+    : new Date(`${String(dueDate).slice(0, 10)}T${appData.defaultNotifyTime}`).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Every deadline on a non-archived board: the board's own, plus each card's
+// that isn't completed.
+function listDeadlines() {
+  const out = [];
   appData.boards.forEach((b) => {
     const boardName = titleWithEmoji(b.emoji, b.name || "My Board");
-    if (b.dueDate && b.hasDueTime) add(b.id, b.dueDate, boardName, "Board", `kkanban://open?board=${b.id}`);
+    const push = (cardId, name, where, dueDate, hasTime) => {
+      const dueMs = deadlineNotifyMs(dueDate, hasTime);
+      if (dueMs === null) return;
+      out.push({ key: cardId ? `${b.id}-${cardId}` : b.id, boardId: b.id, cardId, name, where, allDay: !hasTime, dueMs });
+    };
+    if (b.dueDate) push(null, boardName, "Board", b.dueDate, b.hasDueTime);
     b.columns.forEach((col) => col.cards.forEach((card) => {
-      if (!card.dueDate || !card.hasDueTime || card.completed) return;
-      add(`${b.id}-${card.id}`, card.dueDate, titleWithEmoji(card.emoji, card.title || "(untitled)"), boardName, `kkanban://open?board=${b.id}&card=${card.id}`);
+      if (card.dueDate && !card.completed) push(card.id, titleWithEmoji(card.emoji, card.title || "(untitled)"), boardName, card.dueDate, card.hasDueTime);
     }));
+  });
+  return out;
+}
+
+// Each deadline's notification, plus its reminder when that's switched on.
+// The id includes the deadline itself, so changing a due date makes a new
+// notification rather than reviving an old one.
+function listNotificationEvents() {
+  const lead = reminderLeadMs();
+  const events = [];
+  listDeadlines().forEach((d) => {
+    events.push({ ...d, kind: "due", whenMs: d.dueMs, id: `due:${d.key}:${d.dueMs}` });
+    if (lead) events.push({ ...d, kind: "reminder", whenMs: d.dueMs - lead, id: `reminder:${d.key}:${d.dueMs}` });
+  });
+  return events;
+}
+
+function openUrlFor(boardId, cardId) {
+  return `kkanban://open?board=${boardId}${cardId ? `&card=${cardId}` : ""}`;
+}
+// The day after fromMs, at the default notification time.
+function tomorrowAtDefaultTime(fromMs) {
+  const d = new Date(fromMs);
+  const [h, m] = appData.defaultNotifyTime.split(":").map(Number);
+  d.setDate(d.getDate() + 1);
+  d.setHours(h, m, 0, 0);
+  return d.getTime();
+}
+
+// The full list Windows should have scheduled right now. A deadline with a
+// time gets a looping alarm with Snooze; all-day deadlines and reminders
+// are ordinary notifications, and all-day ones going off at the same moment
+// are combined into one ("Due today: 3 deadlines").
+function computeDueAlarms() {
+  if (!windowsNotificationsOn()) return [];
+  const now = Date.now();
+  const alarms = [];
+  const allDayGroups = new Map();
+  const reminderBody = (where) => `Reminder · due in ${reminderLabel()} · ${where}`;
+  listNotificationEvents().forEach((e) => {
+    if (e.whenMs <= now) return;
+    const url = openUrlFor(e.boardId, e.cardId);
+    if (e.allDay) {
+      const k = `${e.kind}@${e.whenMs}`;
+      if (!allDayGroups.has(k)) allDayGroups.set(k, []);
+      allDayGroups.get(k).push(e);
+    } else if (e.kind === "due") {
+      alarms.push({
+        kind: "alarm", whenMs: e.whenMs, title: `⏰ ${e.name}`, body: `Due now · ${e.where}`, url,
+        snoozeTomorrowMin: Math.round((tomorrowAtDefaultTime(e.whenMs) - e.whenMs) / 60_000),
+        snoozeTomorrowLabel: `Tomorrow ${formatClockTime(appData.defaultNotifyTime)}`,
+      });
+    } else {
+      alarms.push({ kind: "notice", whenMs: e.whenMs, title: `🔔 ${e.name}`, body: reminderBody(e.where), url });
+    }
+  });
+  allDayGroups.forEach((list) => {
+    const e = list[0];
+    const due = e.kind === "due";
+    if (list.length === 1) {
+      alarms.push({
+        kind: "notice", whenMs: e.whenMs, title: `${due ? "📅" : "🔔"} ${e.name}`,
+        body: due ? `Due today · ${e.where}` : reminderBody(e.where), url: openUrlFor(e.boardId, e.cardId),
+      });
+    } else {
+      alarms.push({
+        kind: "notice", whenMs: e.whenMs,
+        title: due ? `📅 Due today: ${list.length} deadlines` : `🔔 Due in ${reminderLabel()}: ${list.length} deadlines`,
+        body: list.map((x) => x.name).join(", "), url: "kkanban://open?notifications=1",
+      });
+    }
+  });
+  // Snoozed notifications come back on time even if kkanban is closed by then.
+  notifInbox.forEach((item) => {
+    if (item.state !== "snoozed" || item.until <= now) return;
+    const d = describeNotifItem(item);
+    if (d) alarms.push({ kind: "notice", whenMs: item.until, title: `🔔 ${d.name}`, body: `Snoozed notification · ${d.where}`, url: openUrlFor(item.boardId, item.cardId) });
   });
   return alarms;
 }
@@ -5714,45 +5824,67 @@ function syncDueAlarms() {
   invoke("sync_due_alarms", { alarms }).catch(() => { lastDueAlarmsSignature = null; });
 }
 
-function notificationsOn() {
-  return !!appData.notificationsEnabled;
-}
-
-// "🔕 Alarms are off" line under a due-time field, shown only while a time
-// is actually being set and notifications are switched off.
-function syncDueAlarmHint(el, timeIsSet) {
+// The line under a due date (card window and the due date pickers) saying
+// when its notification goes off, or that notifications are off.
+// dueDate is "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM", or empty for no date.
+function syncDueAlarmHint(el, dueDate, hasTime) {
   if (!el || !appData) return;
-  const show = timeIsSet && !(notificationsOn() && appData.dueAlarmsEnabled);
-  el.classList.toggle("hidden", !show);
-  if (!show) return;
-  el.innerHTML = `🔕 Alarms are off. <button type="button" class="due-alarm-hint-link">Turn them on in Settings</button>`;
-  el.querySelector("button").addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeDueDatePopover();
-    openSettingsPanel();
-  });
+  el.classList.toggle("hidden", !dueDate);
+  if (!dueDate) return;
+  if (!notificationsOn()) {
+    el.innerHTML = `Notifications are off. <button type="button" class="due-alarm-hint-link">Turn them on in Settings</button>`;
+    el.querySelector("button").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeDueDatePopover();
+      openSettingsPanel();
+    });
+    return;
+  }
+  const ms = deadlineNotifyMs(dueDate, hasTime);
+  if (ms === null) { el.classList.add("hidden"); return; }
+  const d = new Date(ms);
+  const when = `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  el.textContent = `🔔 Notification ${when}${reminderLeadMs() ? ` · Reminder ${reminderLabel()} before deadline` : ""}`;
+}
+// The due value a date/time pair of fields stands for, as syncDueAlarmHint wants it.
+function dueFieldsValue(dateVal, timeOn, timeVal) {
+  if (!dateVal) return { dueDate: null, hasTime: false };
+  return timeOn && timeVal ? { dueDate: `${dateVal}T${timeVal}`, hasTime: true } : { dueDate: dateVal, hasTime: false };
 }
 
 function renderNotificationSettings() {
-  const master = document.getElementById("notif-master");
-  const due = document.getElementById("notif-due");
-  const headsUp = document.getElementById("notif-headsup");
-  const amount = document.getElementById("notif-headsup-amount");
-  const unit = document.getElementById("notif-headsup-unit");
-  const pomoCb = document.getElementById("notif-pomo");
-  master.checked = notificationsOn();
-  due.checked = appData.dueAlarmsEnabled;
-  headsUp.checked = appData.dueHeadsUpEnabled;
-  amount.value = appData.dueHeadsUpAmount;
-  unit.value = appData.dueHeadsUpUnit;
-  pomoCb.checked = appData.pomodoroNotificationsEnabled;
-  // Sub-options stay visible but greyed out while their parent is off.
-  const on = master.checked;
-  document.getElementById("notif-options").classList.toggle("is-disabled", !on);
-  due.disabled = !on;
-  pomoCb.disabled = !on;
-  headsUp.disabled = !on || !due.checked;
-  amount.disabled = unit.disabled = !on || !due.checked || !headsUp.checked;
+  const el = (id) => document.getElementById(id);
+  const on = notificationsOn();
+  const win = windowsNotificationsOn();
+  el("notif-master").checked = on;
+  el("notif-windows").checked = appData.windowsNotificationsEnabled !== false;
+  el("notif-pomo").checked = appData.pomodoroNotificationsEnabled;
+  el("notif-default-time").value = appData.defaultNotifyTime;
+  el("notif-headsup").checked = appData.dueHeadsUpEnabled;
+  el("notif-headsup-amount").value = appData.dueHeadsUpAmount;
+  el("notif-headsup-unit").value = appData.dueHeadsUpUnit;
+  el("start-with-windows").checked = appData.startWithWindows !== false;
+  // Everything under "Allow notifications" stays visible but greys out
+  // while it's off; Pomodoro only ever shows as a Windows notification.
+  el("notif-options").classList.toggle("is-disabled", !on);
+  el("notif-windows").disabled = !on;
+  el("notif-pomo").disabled = !win;
+  el("notif-default-time").disabled = !on;
+  el("notif-headsup").disabled = !on;
+  el("notif-headsup-amount").disabled = el("notif-headsup-unit").disabled = !on || !appData.dueHeadsUpEnabled;
+  el("notif-test").disabled = !win;
+  refreshNotifBlockedWarning();
+  renderNotifBell();
+}
+
+// "Windows is blocking kkanban's notifications" - only worth saying while
+// kkanban is actually trying to use them.
+function refreshNotifBlockedWarning() {
+  const warn = document.getElementById("notif-blocked");
+  if (!windowsNotificationsOn()) { warn.classList.add("hidden"); return; }
+  invoke("notification_setting")
+    .then((s) => warn.classList.toggle("hidden", s === "enabled"))
+    .catch(() => warn.classList.add("hidden"));
 }
 
 function onNotificationSettingChanged() {
@@ -5760,21 +5892,52 @@ function onNotificationSettingChanged() {
   saveBoard();
 }
 
+// Also what introduces kkanban to Windows: a scheduled notification from an
+// app that has never shown one on screen gets silently dropped.
+function introduceToWindows() {
+  invoke("show_notification", {
+    title: "⏰ Windows notifications are on",
+    body: "kkanban will notify you when deadlines arrive, even while it's closed.",
+    silent: false,
+    url: null,
+  }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
+}
+
 document.getElementById("notif-master").addEventListener("change", (e) => {
   appData.notificationsEnabled = e.target.checked;
+  // Start counting from now, so switching on doesn't dig up old deadlines.
+  if (e.target.checked) markNotificationsChecked();
   onNotificationSettingChanged();
-  // Also what introduces kkanban to Windows - a scheduled alarm from an app
-  // that has never shown a notification gets silently dropped.
-  if (e.target.checked) {
-    invoke("show_notification", {
-      title: "⏰ Windows notifications are on",
-      body: "kkanban will alert you when a due date with a time arrives, even while it's closed.",
-      silent: false,
-    }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
-  }
+  if (windowsNotificationsOn()) introduceToWindows();
 });
-document.getElementById("notif-due").addEventListener("change", (e) => { appData.dueAlarmsEnabled = e.target.checked; onNotificationSettingChanged(); });
+document.getElementById("notif-windows").addEventListener("change", (e) => {
+  appData.windowsNotificationsEnabled = e.target.checked;
+  onNotificationSettingChanged();
+  if (windowsNotificationsOn()) introduceToWindows();
+});
+document.getElementById("notif-default-time").addEventListener("change", (e) => {
+  if (/^\d{2}:\d{2}$/.test(e.target.value)) appData.defaultNotifyTime = e.target.value;
+  onNotificationSettingChanged();
+});
 document.getElementById("notif-headsup").addEventListener("change", (e) => { appData.dueHeadsUpEnabled = e.target.checked; onNotificationSettingChanged(); });
+document.getElementById("notif-test").addEventListener("click", () => {
+  invoke("show_notification", {
+    title: "🔔 Test notification",
+    body: "Notifications from kkanban are working.",
+    silent: false,
+    url: null,
+  }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
+  refreshNotifBlockedWarning();
+});
+document.getElementById("notif-blocked-open").addEventListener("click", () => {
+  invoke("open_notification_settings").catch(() => {});
+});
+document.getElementById("start-with-windows").addEventListener("change", (e) => {
+  appData.startWithWindows = e.target.checked;
+  invoke("set_start_with_windows", { enabled: e.target.checked })
+    .catch((err) => openAlertPopover(`Couldn't change the startup setting: ${err}`));
+  saveBoard();
+});
 // Complete column auto-complete. Stored only once changed; unset = on.
 function renderCompleteColumnSettings() {
   const on = document.getElementById("auto-complete-finish");
@@ -5814,16 +5977,22 @@ document.getElementById("notif-headsup-unit").addEventListener("change", commitH
 // and overlay already cover it. Always silent, since the in-app sound plays
 // regardless.
 function notifyPomodoro(title, body) {
-  if (!notificationsOn() || !appData.pomodoroNotificationsEnabled || document.hasFocus()) return;
-  invoke("show_notification", { title, body, silent: true }).catch(() => {});
+  if (!windowsNotificationsOn() || !appData.pomodoroNotificationsEnabled || document.hasFocus()) return;
+  invoke("show_notification", { title, body, silent: true, url: null }).catch(() => {});
 }
 
 // kkanban://open?board=<id>[&card=<id>] - from an alarm's "Open" button.
 // The card's column is looked up now rather than baked into the link, since
 // the card may have moved columns since the alarm was scheduled.
+// kkanban://open?notifications=1 (several deadlines in one notification,
+// or "You missed N notifications") opens the notifications list instead.
 function handleOpenUrl(url) {
   let params;
   try { params = new URL(url).searchParams; } catch (e) { return; }
+  if (params.get("notifications")) {
+    if (!document.getElementById("notifications-overlay")) openNotifDropdown();
+    return;
+  }
   const target = appData.boards.find((b) => b.id === params.get("board"));
   if (!target) {
     openAlertPopover("That board no longer exists (it may have been archived or deleted).");
@@ -5846,6 +6015,338 @@ async function handlePendingOpenUrl() {
   } catch (e) {}
 }
 window.__TAURI__.event.listen("open-url", (e) => handleOpenUrl(e.payload));
+
+// ----- Missed notifications (bell list + "While you were away") -----
+// Every 30 seconds (and on launch, and whenever the window comes back into
+// focus) kkanban looks at which notifications came due since it last
+// looked. A long gap means it wasn't running or the PC was asleep, so those
+// are "missed": they open the "While you were away" window and stay in the
+// bell list until opened, completed, snoozed or dismissed. kkanban can't
+// tell whether a Windows notification was actually seen, so anything from a
+// gap counts, to be safe.
+//
+// Kept in this PC's browser storage rather than the data file: it changes
+// every 30 seconds (the "last checked" time), and it belongs to this device,
+// not to the boards - restoring a backup shouldn't revive old notifications.
+const NOTIF_STORE_KEY = "kkanban.notifications";
+const NOTIF_CHECK_MS = 30_000;
+const NOTIF_GAP_MS = 2 * 60_000;
+const NOTIF_LOOKBACK_MS = 7 * HEADSUP_UNIT_MS.days;
+let notifInbox = []; // { id, kind: "due"|"reminder", boardId, cardId, dueMs, whenMs, state: "missed"|"snoozed", until? }
+let notifCheckedAt = null;
+
+function loadNotifStore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(NOTIF_STORE_KEY) || "null");
+    if (s) {
+      notifInbox = Array.isArray(s.inbox) ? s.inbox : [];
+      notifCheckedAt = Number.isFinite(s.checkedAt) ? s.checkedAt : null;
+    }
+  } catch (e) {}
+}
+function saveNotifStore() {
+  try { localStorage.setItem(NOTIF_STORE_KEY, JSON.stringify({ inbox: notifInbox, checkedAt: notifCheckedAt })); } catch (e) {}
+}
+function markNotificationsChecked() {
+  notifCheckedAt = Date.now();
+  saveNotifStore();
+}
+
+// The live board/card behind a list entry - or null once it no longer
+// needs attention (completed, deleted, archived, or its due date changed).
+function describeNotifItem(item) {
+  const b = appData.boards.find((x) => x.id === item.boardId);
+  if (!b) return null;
+  const boardName = titleWithEmoji(b.emoji, b.name || "My Board");
+  if (!item.cardId) {
+    if (!b.dueDate || deadlineNotifyMs(b.dueDate, b.hasDueTime) !== item.dueMs) return null;
+    return { name: boardName, where: "Board", allDay: !b.hasDueTime, board: b };
+  }
+  for (const col of b.columns) {
+    const card = col.cards.find((c) => c.id === item.cardId);
+    if (!card) continue;
+    if (card.completed || !card.dueDate || deadlineNotifyMs(card.dueDate, card.hasDueTime) !== item.dueMs) return null;
+    return { name: titleWithEmoji(card.emoji, card.title || "(untitled)"), where: boardName, allDay: !card.hasDueTime, board: b, col, card };
+  }
+  return null;
+}
+function pruneNotifInbox() {
+  const before = notifInbox.length;
+  const dueIds = new Set(notifInbox.filter((x) => x.kind === "due").map((x) => `${x.boardId}|${x.cardId}|${x.dueMs}`));
+  notifInbox = notifInbox.filter((item) => describeNotifItem(item)
+    // A reminder whose deadline is in the list too is covered by it.
+    && !(item.kind === "reminder" && dueIds.has(`${item.boardId}|${item.cardId}|${item.dueMs}`)));
+  return notifInbox.length !== before;
+}
+function missedNotifs() {
+  return notifInbox.filter((x) => x.state === "missed");
+}
+
+function checkNotifications(isLaunch = false) {
+  if (!appData) return;
+  const now = Date.now();
+  const last = notifCheckedAt ?? now;
+  notifCheckedAt = now;
+  if (!notificationsOn()) { saveNotifStore(); renderNotifBell(); return; }
+  const away = isLaunch || now - last > NOTIF_GAP_MS;
+  const from = Math.max(last, now - NOTIF_LOOKBACK_MS);
+  const found = [];
+  listNotificationEvents().forEach((e) => {
+    if (e.whenMs <= from || e.whenMs > now || notifInbox.some((x) => x.id === e.id)) return;
+    // Once the deadline itself has passed, its reminder adds nothing.
+    if (e.kind === "reminder" && e.dueMs <= now) return;
+    // While kkanban is open, Windows shows these itself; with Windows
+    // notifications off, kkanban is the only place they can show up.
+    if (!away && windowsNotificationsOn()) return;
+    found.push({ id: e.id, kind: e.kind, boardId: e.boardId, cardId: e.cardId, dueMs: e.dueMs, whenMs: e.whenMs, state: "missed" });
+  });
+  // Snoozed ones whose time has come go back in the list.
+  notifInbox.forEach((x) => {
+    if (x.state === "snoozed" && x.until <= now) {
+      x.state = "missed";
+      delete x.until;
+      found.push(x);
+    }
+  });
+  notifInbox.push(...found.filter((x) => !notifInbox.includes(x)));
+  const pruned = pruneNotifInbox();
+  saveNotifStore();
+  if (found.length || pruned) syncDueAlarms();
+  renderNotifBell();
+  const fresh = found.filter((x) => notifInbox.includes(x));
+  if (!fresh.length) return;
+  if (away) {
+    openWhileAwayWindow();
+    // Started minimized with Windows (or sitting behind other windows):
+    // say so from Windows too, since the window above isn't on screen.
+    if (windowsNotificationsOn() && !document.hasFocus()) {
+      const missed = missedNotifs();
+      const names = missed.slice(0, 3).map((x) => describeNotifItem(x).name);
+      invoke("show_notification", {
+        title: `🔔 You missed ${missed.length} notification${missed.length === 1 ? "" : "s"}`,
+        body: names.join(", ") + (missed.length > 3 ? ` + ${missed.length - 3} more` : ""),
+        silent: false,
+        url: "kkanban://open?notifications=1",
+      }).catch(() => {});
+    }
+  } else if (windowsNotificationsOn()) {
+    // Windows already showed it (a snooze coming back); it's in the list.
+  } else if (fresh.length === 1) {
+    const x = fresh[0];
+    const d = describeNotifItem(x);
+    const msg = x.kind === "reminder" ? `Reminder: "${d.name}" is due in ${reminderLabel()}` : `Due now: "${d.name}"`;
+    showToast(msg, { actionLabel: "Open", onAction: () => openNotifItem(x), duration: 8000 });
+  } else {
+    showToast(`${fresh.length} new notifications`, { actionLabel: "Show", onAction: openNotifDropdown, duration: 8000 });
+  }
+}
+
+function relativeDayLabel(ms) {
+  const d = new Date(ms);
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const t = new Date();
+  const today = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  const diff = Math.round((day - today) / 86_400_000);
+  if (diff === 0) return "today";
+  if (diff === 1) return "tomorrow";
+  if (diff === -1) return "yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+function relativeTimeLabel(ms) {
+  const time = new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const day = relativeDayLabel(ms);
+  return day === "today" ? time : `${day} ${time}`;
+}
+function notifItemMeta(item, d) {
+  if (item.state === "snoozed") return `Snoozed until ${relativeTimeLabel(item.until)}`;
+  const due = d.allDay ? `due ${relativeDayLabel(item.dueMs)}` : `due ${relativeTimeLabel(item.dueMs)}`;
+  return item.kind === "reminder" ? `Reminder · ${due}` : due.charAt(0).toUpperCase() + due.slice(1);
+}
+
+function notifRowHtml(item) {
+  const d = describeNotifItem(item);
+  if (!d) return "";
+  const icon = item.kind === "reminder" ? "🔔" : d.allDay ? "📅" : "⏰";
+  const chip = item.state === "snoozed" ? `<span class="notif-chip snoozed">Snoozed</span>` : `<span class="notif-chip missed">Missed</span>`;
+  return `<div class="notif-row" data-id="${escapeHtml(item.id)}">
+    <span class="notif-row-icon">${icon}</span>
+    <span class="notif-row-title" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
+    <div class="notif-row-meta"><span>${escapeHtml(notifItemMeta(item, d))}</span><span>·</span><span>${escapeHtml(d.where)}</span>${chip}</div>
+    <div class="notif-row-actions">
+      <button type="button" data-act="open">Open</button>
+      ${d.card ? `<button type="button" data-act="complete">✓ Complete</button>` : ""}
+      <button type="button" data-act="snooze">Snooze ▾</button>
+      <button type="button" data-act="dismiss" title="Dismiss">×</button>
+    </div>
+  </div>`;
+}
+function notifListHtml(includeSnoozed) {
+  pruneNotifInbox();
+  const missed = missedNotifs();
+  const snoozed = includeSnoozed ? notifInbox.filter((x) => x.state === "snoozed") : [];
+  if (!missed.length && !snoozed.length) {
+    return `<div class="notif-empty">You're all caught up.</div>`;
+  }
+  return (missed.length ? `<div class="notif-group">Missed</div>${missed.map(notifRowHtml).join("")}` : "")
+    + (snoozed.length ? `<div class="notif-group">Snoozed</div>${snoozed.map(notifRowHtml).join("")}` : "");
+}
+function wireNotifRows(container) {
+  container.querySelectorAll(".notif-row").forEach((row) => {
+    const item = notifInbox.find((x) => x.id === row.dataset.id);
+    if (!item) return;
+    row.querySelectorAll("[data-act]").forEach((btn) => btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const act = btn.dataset.act;
+      if (act === "open") openNotifItem(item);
+      else if (act === "complete") completeNotifItem(item);
+      else if (act === "dismiss") removeNotifItems([item]);
+      else if (act === "snooze") {
+        const r = btn.getBoundingClientRect();
+        const snooze = (until) => {
+          item.state = "snoozed";
+          item.until = until;
+          saveNotifStore();
+          syncDueAlarms();
+          renderNotifBell();
+        };
+        openMenu(r.left, r.bottom + 4, [
+          { label: "30 minutes", onClick: () => snooze(Date.now() + 30 * 60_000) },
+          { label: "3 hours", onClick: () => snooze(Date.now() + 3 * 3_600_000) },
+          { label: `Tomorrow ${formatClockTime(appData.defaultNotifyTime)}`, onClick: () => snooze(tomorrowAtDefaultTime(Date.now())) },
+        ]);
+      }
+    }));
+  });
+}
+function removeNotifItems(items) {
+  notifInbox = notifInbox.filter((x) => !items.includes(x));
+  saveNotifStore();
+  syncDueAlarms();
+  renderNotifBell();
+}
+function openNotifItem(item) {
+  removeNotifItems([item]);
+  closeNotifDropdown();
+  closeWhileAwayWindow();
+  handleOpenUrl(openUrlFor(item.boardId, item.cardId));
+}
+// Same as completing it on the board, from whichever board it's on.
+function completeNotifItem(item) {
+  const d = describeNotifItem(item);
+  if (!d || !d.card) return;
+  setCardCompleted(d.card, true);
+  if (d.card.repeat && d.card.dueDate) insertNextRepeat(d.col, d.card);
+  removeNotifItems([item]);
+  if (d.board.id === board.id) render();
+  saveBoard();
+  showToast(`Completed "${shortTitle(d.card)}"`);
+}
+
+// The 🔔 header button: hidden while notifications are off, with a red
+// count of missed ones. Also refreshes whichever list is open.
+function renderNotifBell() {
+  const btn = document.getElementById("btn-notifications");
+  if (!btn || !appData) return;
+  btn.classList.toggle("hidden", !notificationsOn());
+  const n = missedNotifs().length;
+  const count = document.getElementById("notifications-count");
+  count.textContent = n > 99 ? "99+" : String(n);
+  count.classList.toggle("hidden", !n);
+  if (!notificationsOn()) { closeNotifDropdown(); closeWhileAwayWindow(); return; }
+  const dd = document.getElementById("notifications-dropdown");
+  if (dd) fillNotifDropdown(dd);
+  const modal = document.getElementById("notifications-modal");
+  if (modal) {
+    if (!missedNotifs().length) closeWhileAwayWindow();
+    else fillWhileAwayWindow(modal);
+  }
+}
+
+function fillNotifDropdown(dd) {
+  const hasMissed = missedNotifs().length > 0;
+  dd.innerHTML = `
+    <div class="notif-list-head"><b>Notifications</b>${hasMissed ? `<button type="button" class="notif-link-btn" data-act="clear">Dismiss all</button>` : ""}</div>
+    <div class="notif-list">${notifListHtml(true)}</div>
+    <div class="notif-list-foot">Missed notifications from the last 7 days.</div>`;
+  wireNotifRows(dd);
+  const clear = dd.querySelector('[data-act="clear"]');
+  if (clear) clear.addEventListener("click", (e) => { e.stopPropagation(); removeNotifItems(missedNotifs()); });
+}
+function openNotifDropdown() {
+  closeWhileAwayWindow();
+  let dd = document.getElementById("notifications-dropdown");
+  if (!dd) {
+    dd = document.createElement("div");
+    dd.id = "notifications-dropdown";
+    document.body.appendChild(dd);
+  }
+  fillNotifDropdown(dd);
+  const r = document.getElementById("btn-notifications").getBoundingClientRect();
+  dd.style.top = r.bottom + 6 + "px";
+  dd.style.left = Math.max(8, Math.min(r.right - dd.offsetWidth, window.innerWidth - dd.offsetWidth - 8)) + "px";
+}
+function closeNotifDropdown() {
+  const dd = document.getElementById("notifications-dropdown");
+  if (dd) dd.remove();
+}
+document.getElementById("btn-notifications").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (document.getElementById("notifications-dropdown")) closeNotifDropdown();
+  else openNotifDropdown();
+});
+// Clicking anywhere else closes the list (but not the snooze menu it opened).
+document.addEventListener("mousedown", (e) => {
+  const dd = document.getElementById("notifications-dropdown");
+  if (!dd || dd.contains(e.target) || e.target.closest("#btn-notifications, #context-menu")) return;
+  closeNotifDropdown();
+});
+
+function fillWhileAwayWindow(modal) {
+  modal.innerHTML = `
+    <div class="notif-list-head"><b>While you were away</b></div>
+    <div class="notif-list">${notifListHtml(false)}</div>
+    <div class="notif-modal-foot">
+      <button type="button" data-act="clear">Dismiss all</button>
+      <button type="button" class="primary" data-act="close">Got it</button>
+    </div>`;
+  wireNotifRows(modal);
+  modal.querySelector('[data-act="clear"]').addEventListener("click", () => { removeNotifItems(missedNotifs()); closeWhileAwayWindow(); });
+  modal.querySelector('[data-act="close"]').addEventListener("click", closeWhileAwayWindow);
+}
+function openWhileAwayWindow() {
+  closeNotifDropdown();
+  let modal = document.getElementById("notifications-modal");
+  if (!modal) {
+    const overlay = document.createElement("div");
+    overlay.id = "notifications-overlay";
+    overlay.innerHTML = `<div id="notifications-modal" role="dialog" aria-label="While you were away"></div>`;
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeWhileAwayWindow(); });
+    document.body.appendChild(overlay);
+    modal = overlay.firstElementChild;
+  }
+  fillWhileAwayWindow(modal);
+}
+function closeWhileAwayWindow() {
+  const overlay = document.getElementById("notifications-overlay");
+  if (overlay) overlay.remove();
+}
+// Escape closes the list or the window before anything else sees the key.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (document.getElementById("context-menu")) return;
+  if (document.getElementById("notifications-overlay")) { closeWhileAwayWindow(); e.stopPropagation(); e.preventDefault(); }
+  else if (document.getElementById("notifications-dropdown")) { closeNotifDropdown(); e.stopPropagation(); e.preventDefault(); }
+}, true);
+
+function startNotifications() {
+  checkNotifications(true);
+  setInterval(() => checkNotifications(), NOTIF_CHECK_MS);
+  // Waking from sleep or coming back to the window: check right away
+  // rather than up to 30 seconds later.
+  window.addEventListener("focus", () => checkNotifications());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkNotifications(); });
+  invoke("set_start_with_windows", { enabled: appData.startWithWindows !== false }).catch(() => {});
+}
 document.getElementById("settings-overlay").addEventListener("click", (e) => {
   if (e.target.id === "settings-overlay") closeSettingsPanel();
 });
@@ -6218,7 +6719,11 @@ function openBoardDueDatePopover(targetBoard, x, y) {
   const timeToggle = panel.querySelector("#popover-time-toggle");
   const timeInput = panel.querySelector("#popover-time");
   const alarmHint = panel.querySelector("#popover-alarm-hint");
-  syncDueAlarmHint(alarmHint, timeToggle.checked);
+  const refreshHint = () => {
+    const v = dueFieldsValue(dateInput.value, timeToggle.checked, timeInput.value);
+    syncDueAlarmHint(alarmHint, v.dueDate, v.hasTime);
+  };
+  refreshHint();
 
   [dateInput, timeInput].forEach((inp) => {
     inp.addEventListener("click", () => {
@@ -6239,6 +6744,7 @@ function openBoardDueDatePopover(targetBoard, x, y) {
       targetBoard.hasDueTime = false;
     }
     if (targetBoard.id === board.id) updateBoardDueBadge();
+    refreshHint();
     saveBoard();
   }
 
@@ -6246,7 +6752,6 @@ function openBoardDueDatePopover(targetBoard, x, y) {
   timeInput.addEventListener("change", commitChange);
   timeToggle.addEventListener("change", () => {
     timeInput.classList.toggle("hidden", !timeToggle.checked);
-    syncDueAlarmHint(alarmHint, timeToggle.checked);
     commitChange();
   });
   panel.querySelector("#popover-clear").addEventListener("click", () => {
@@ -8466,7 +8971,11 @@ function openDueDatePopover(columnId, cardId, x, y) {
   const timeToggle = panel.querySelector("#popover-time-toggle");
   const timeInput = panel.querySelector("#popover-time");
   const alarmHint = panel.querySelector("#popover-alarm-hint");
-  syncDueAlarmHint(alarmHint, timeToggle.checked);
+  const refreshHint = () => {
+    const v = dueFieldsValue(dateInput.value, timeToggle.checked, timeInput.value);
+    syncDueAlarmHint(alarmHint, v.dueDate, v.hasTime);
+  };
+  refreshHint();
 
   [dateInput, timeInput].forEach((inp) => {
     inp.addEventListener("click", () => {
@@ -8492,6 +9001,7 @@ function openDueDatePopover(columnId, cardId, x, y) {
     // partway down a long column.
     patchCard(columnId, cardId);
     if (!document.getElementById("upcoming-sidebar")?.classList.contains("hidden")) renderUpcomingSidebar();
+    refreshHint();
     saveBoard();
   }
 
@@ -8499,7 +9009,6 @@ function openDueDatePopover(columnId, cardId, x, y) {
   timeInput.addEventListener("change", commitChange);
   timeToggle.addEventListener("change", () => {
     timeInput.classList.toggle("hidden", !timeToggle.checked);
-    syncDueAlarmHint(alarmHint, timeToggle.checked);
     commitChange();
   });
   panel.querySelector("#popover-clear").addEventListener("click", () => {
@@ -10366,14 +10875,20 @@ revealBoardScrollbar();
 // the very first composited frame is the right color instead of default
 // white/black. Idempotent - called again from loadAppData's .finally() so a
 // startup error still shows the window right away.
+// Started by "Start kkanban when Windows starts", it goes straight to the
+// taskbar instead (see src-tauri/src/startup.rs).
 let windowRevealed = false;
 function revealWindow() {
   if (windowRevealed) return;
   windowRevealed = true;
+  window.__kkWindowRevealed = true;
   try {
     const win = window.__TAURI__.window.getCurrentWindow();
     const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
-    const show = () => win.show().then(() => win.setFocus()).catch(() => {});
+    const show = () => invoke("launched_minimized")
+      .catch(() => false)
+      .then((minimized) => (minimized ? win.minimize() : win.show().then(() => win.setFocus())))
+      .catch(() => {});
     if (m && m.length >= 3) win.setBackgroundColor([+m[0], +m[1], +m[2], 255]).catch(() => {}).finally(show);
     else show();
   } catch (e) {

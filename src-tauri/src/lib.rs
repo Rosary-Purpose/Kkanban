@@ -4,6 +4,7 @@ use tauri::{Emitter, Manager};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 mod alarms;
+mod startup;
 
 fn full_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let docs = app.path().document_dir().map_err(|e| e.to_string())?;
@@ -315,7 +316,11 @@ pub fn run() {
             read_file_as_base64,
             take_open_url,
             alarms::sync_due_alarms,
-            alarms::show_notification
+            alarms::show_notification,
+            alarms::notification_setting,
+            alarms::open_notification_settings,
+            startup::launched_minimized,
+            startup::set_start_with_windows
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

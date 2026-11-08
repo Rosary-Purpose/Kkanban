@@ -11,6 +11,9 @@
     // a plain inline script, so it still runs even if main.js fails to load
     // or throws during startup - the window can never stay invisible.
     setTimeout(function () {
+      // Skipped once main.js has revealed it (or minimized it, when
+      // kkanban was started with Windows).
+      if (window.__kkWindowRevealed) return;
       try { window.__TAURI__.window.getCurrentWindow().show(); } catch (e) {}
     }, 2500);
   </script>
@@ -36,6 +39,7 @@
       <button id="btn-calendar" class="header-btn" title="Calendar">📅</button>
       <button id="btn-labels" class="header-btn" title="Labels">🏷️</button>
       <button id="btn-archive" class="header-btn" title="Archived Cards">🗃️</button>
+      <button id="btn-notifications" class="header-btn hidden" title="Notifications">🔔<span id="notifications-count" class="notifications-count hidden"></span></button>
       <button id="btn-sidebar" class="header-btn" title="Upcoming Tasks">📋</button>
     </div>
   </div>
@@ -485,24 +489,41 @@
 
       <div class="settings-section">
         <div class="settings-label">Notifications</div>
-        <label class="settings-check"><input type="checkbox" id="notif-master" /> Allow Windows notifications</label>
+        <div id="notif-blocked" class="notif-blocked hidden">
+          Windows is blocking kkanban's notifications.
+          <button type="button" id="notif-blocked-open" class="due-alarm-hint-link">Open Windows settings</button>
+        </div>
+        <label class="settings-check"><input type="checkbox" id="notif-master" /> Allow notifications</label>
+        <p class="settings-hint notif-note">Deadlines, reminders, missed notifications.</p>
         <div id="notif-options" class="settings-sub">
-          <label class="settings-check"><input type="checkbox" id="notif-due" /> Due date alarms</label>
-          <div class="settings-sub settings-inline-row">
-            <label class="settings-check"><input type="checkbox" id="notif-headsup" /> Heads-up</label>
+          <label class="settings-check"><input type="checkbox" id="notif-windows" /> Windows notifications</label>
+          <p class="settings-hint notif-note">Pop-ups from Windows, even when kkanban is closed.</p>
+          <div class="settings-sub">
+            <label class="settings-check"><input type="checkbox" id="notif-pomo" /> Pomodoro session end</label>
+          </div>
+          <div class="settings-inline-row">
+            <label for="notif-default-time">Default notification time</label>
+            <input type="time" id="notif-default-time" />
+          </div>
+          <p class="settings-hint notif-note">Used for deadlines with a date but no time (cards or boards), and for "Snooze until tomorrow".</p>
+          <div class="settings-inline-row">
+            <label class="settings-check"><input type="checkbox" id="notif-headsup" /> Reminder</label>
             <input type="number" id="notif-headsup-amount" min="1" step="1" />
             <select id="notif-headsup-unit">
               <option value="minutes">minutes</option>
               <option value="hours">hours</option>
               <option value="days">days</option>
             </select>
-            <span>before</span>
+            <span>before deadline</span>
           </div>
-          <label class="settings-check"><input type="checkbox" id="notif-pomo" /> Pomodoro session end</label>
+          <button type="button" id="notif-test" class="labels-add-btn notif-test-btn">Send a test notification</button>
         </div>
-        <p class="settings-hint">
-          Only due dates with a time set will ring. Alarms still ring while kkanban is closed.
-        </p>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-label">Startup</div>
+        <label class="settings-check"><input type="checkbox" id="start-with-windows" /> Start kkanban when Windows starts</label>
+        <p class="settings-hint notif-note">Opens minimized in the taskbar, so missed deadlines are caught as soon as you log in.</p>
       </div>
 
       <div class="settings-section">

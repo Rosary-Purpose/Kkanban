@@ -1985,6 +1985,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]
