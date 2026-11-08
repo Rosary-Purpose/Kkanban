@@ -8,6 +8,7 @@
 export const CHANGELOG = [
   {
     version: "1.5.0",
+    date: "2026-11-07",
     title: "Notifications",
     items: [
       "Fix: notifications for deadlines with a time were never actually scheduled with Windows",
@@ -21,6 +22,7 @@ export const CHANGELOG = [
       "Due date pickers say when the notification goes off",
       "Settings warns when Windows is blocking kkanban's notifications, and can send a test notification",
       "Start kkanban when Windows starts (on by default), minimized in the taskbar",
+      "Whiteboard: dragging a corner keeps the shape's proportions; hold Shift to resize freely",
     ],
   },
   {
