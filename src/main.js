@@ -5897,7 +5897,7 @@ function onNotificationSettingChanged() {
 function introduceToWindows() {
   invoke("show_notification", {
     title: "⏰ Windows notifications are on",
-    body: "kkanban will notify you when deadlines arrive, even while it's closed.",
+    body: "kkanban will notify you when deadlines arrive, even when the app is closed.",
     silent: false,
     url: null,
   }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
