@@ -1,9 +1,10 @@
 // "Start kkanban when Windows starts" (Settings > Startup). Windows runs
 // everything listed under the current user's Run key at sign-in; kkanban
-// adds itself there with --minimized so it opens in the taskbar instead of
-// in your face. Its only job at that point is checking for reminders that
-// were missed while the PC was off - Windows itself delivers the scheduled
-// ones (see alarms.rs).
+// adds itself there with --minimized, which marks "started at sign-in"; the
+// window then opens minimized only if Settings > "Open minimized in the
+// taskbar" is on (revealWindow in main.js). Its main job at that point is
+// checking for reminders that were missed while the PC was off - Windows
+// itself delivers the scheduled ones (see alarms.rs).
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "kkanban";

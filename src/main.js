@@ -5864,6 +5864,8 @@ function renderNotificationSettings() {
   el("notif-headsup-amount").value = appData.dueHeadsUpAmount;
   el("notif-headsup-unit").value = appData.dueHeadsUpUnit;
   el("start-with-windows").checked = appData.startWithWindows !== false;
+  el("start-minimized").checked = appData.startMinimized === true;
+  el("start-minimized").disabled = appData.startWithWindows === false;
   // Everything under "Allow notifications" stays visible but greys out
   // while it's off; Pomodoro only ever shows as a Windows notification.
   el("notif-options").classList.toggle("is-disabled", !on);
@@ -5936,6 +5938,11 @@ document.getElementById("start-with-windows").addEventListener("change", (e) => 
   appData.startWithWindows = e.target.checked;
   invoke("set_start_with_windows", { enabled: e.target.checked })
     .catch((err) => openAlertPopover(`Couldn't change the startup setting: ${err}`));
+  document.getElementById("start-minimized").disabled = !e.target.checked;
+  saveBoard();
+});
+document.getElementById("start-minimized").addEventListener("change", (e) => {
+  appData.startMinimized = e.target.checked;
   saveBoard();
 });
 // Complete column auto-complete. Stored only once changed; unset = on.
@@ -10875,8 +10882,8 @@ revealBoardScrollbar();
 // the very first composited frame is the right color instead of default
 // white/black. Idempotent - called again from loadAppData's .finally() so a
 // startup error still shows the window right away.
-// Started by "Start kkanban when Windows starts", it goes straight to the
-// taskbar instead (see src-tauri/src/startup.rs).
+// Started by "Start kkanban when Windows starts" with "Open minimized" on,
+// it goes straight to the taskbar instead (see src-tauri/src/startup.rs).
 let windowRevealed = false;
 function revealWindow() {
   if (windowRevealed) return;
@@ -10887,7 +10894,9 @@ function revealWindow() {
     const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
     const show = () => invoke("launched_minimized")
       .catch(() => false)
-      .then((minimized) => (minimized ? win.minimize() : win.show().then(() => win.setFocus())))
+      .then((atStartup) => (atStartup && appData.startMinimized === true
+        ? win.minimize()
+        : win.show().then(() => win.setFocus())))
       .catch(() => {});
     if (m && m.length >= 3) win.setBackgroundColor([+m[0], +m[1], +m[2], 255]).catch(() => {}).finally(show);
     else show();
