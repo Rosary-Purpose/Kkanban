@@ -7,6 +7,15 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.5.1",
+    date: "2026-11-13",
+    title: "Startup",
+    items: [
+      "Started with Windows, kkanban now opens normally instead of hiding as a minimized taskbar button",
+      "Settings: \"Open minimized in the taskbar\" under Start kkanban when Windows starts, for the old behavior",
+    ],
+  },
+  {
     version: "1.5.0",
     date: "2026-11-07",
     title: "Notifications",
