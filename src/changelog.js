@@ -7,6 +7,14 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.5.2",
+    date: "2026-11-14",
+    title: "Startup fix",
+    items: [
+      "Installing an update no longer turns off starting kkanban with Windows",
+    ],
+  },
+  {
     version: "1.5.1",
     date: "2026-11-13",
     title: "Startup",
