@@ -5,10 +5,18 @@
 // taskbar" is on (revealWindow in main.js). Its main job at that point is
 // checking for reminders that were missed while the PC was off - Windows
 // itself delivers the scheduled ones (see alarms.rs).
+//
+// The setting is also mirrored to HKCU\Software\kkanban\StartWithWindows,
+// because installing a new version by hand runs the old uninstaller, which
+// deletes the Run entry. The installer hook (windows/hooks.nsh) reads the
+// mirror and puts the entry back, so a new version still starts at the next
+// sign-in even if it isn't opened first.
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "kkanban";
 pub const MINIMIZED_ARG: &str = "--minimized";
+const SETTINGS_KEY: &str = r"Software\kkanban";
+const MIRROR_VALUE: &str = "StartWithWindows";
 
 // True when this copy was started by the Run entry above.
 #[tauri::command]
@@ -34,6 +42,8 @@ pub fn set_start_with_windows(enabled: bool) -> Result<(), String> {
         } else if key.get_string(VALUE_NAME).is_ok() {
             key.remove_value(VALUE_NAME).map_err(|e| e.message().to_string())?;
         }
+        let settings = windows_registry::CURRENT_USER.create(SETTINGS_KEY).map_err(|e| e.message().to_string())?;
+        settings.set_u32(MIRROR_VALUE, enabled as u32).map_err(|e| e.message().to_string())?;
         return Ok(());
     }
     #[cfg(not(windows))]
