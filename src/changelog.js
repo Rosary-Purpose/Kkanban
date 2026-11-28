@@ -7,6 +7,15 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.5.3",
+    date: "2026-11-28",
+    title: "Notification clicks",
+    items: [
+      "Clicking any kkanban notification now opens the app, and brings it to the front if it's already running",
+      "Pomodoro notifications open the Pomodoro panel; test notifications open Settings at Notifications",
+    ],
+  },
+  {
     version: "1.5.2",
     date: "2026-11-14",
     title: "Startup fix",
