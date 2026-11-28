@@ -5901,7 +5901,7 @@ function introduceToWindows() {
     title: "⏰ Windows notifications are on",
     body: "kkanban will notify you when deadlines arrive, even when the app is closed.",
     silent: false,
-    url: null,
+    url: "kkanban://open?settings=notifications",
   }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
 }
 
@@ -5927,7 +5927,7 @@ document.getElementById("notif-test").addEventListener("click", () => {
     title: "🔔 Test notification",
     body: "Notifications from kkanban are working.",
     silent: false,
-    url: null,
+    url: "kkanban://open?settings=notifications",
   }).catch((err) => openAlertPopover(`Windows didn't accept kkanban's notification: ${err}`));
   refreshNotifBlockedWarning();
 });
@@ -5985,14 +5985,18 @@ document.getElementById("notif-headsup-unit").addEventListener("change", commitH
 // regardless.
 function notifyPomodoro(title, body) {
   if (!windowsNotificationsOn() || !appData.pomodoroNotificationsEnabled || document.hasFocus()) return;
-  invoke("show_notification", { title, body, silent: true, url: null }).catch(() => {});
+  invoke("show_notification", { title, body, silent: true, url: "kkanban://open?pomodoro=1" }).catch(() => {});
 }
 
 // kkanban://open?board=<id>[&card=<id>] - from an alarm's "Open" button.
 // The card's column is looked up now rather than baked into the link, since
 // the card may have moved columns since the alarm was scheduled.
 // kkanban://open?notifications=1 (several deadlines in one notification,
-// or "You missed N notifications") opens the notifications list instead.
+// or "You missed N notifications") opens the notifications list instead,
+// ?pomodoro=1 (focus/break notifications) the Pomodoro panel, and
+// ?settings=notifications (test / "notifications are on") Settings,
+// scrolled to Notifications. A bare kkanban://open just brings the window
+// forward, which Rust has already done by the time this runs.
 function handleOpenUrl(url) {
   let params;
   try { params = new URL(url).searchParams; } catch (e) { return; }
@@ -6000,6 +6004,17 @@ function handleOpenUrl(url) {
     if (!document.getElementById("notifications-overlay")) openNotifDropdown();
     return;
   }
+  if (params.get("pomodoro")) {
+    openPomodoroPanel();
+    return;
+  }
+  if (params.get("settings")) {
+    openSettingsPanel();
+    const section = document.getElementById(`settings-${params.get("settings")}`);
+    if (section) section.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (!params.get("board")) return;
   const target = appData.boards.find((b) => b.id === params.get("board"));
   if (!target) {
     openAlertPopover("That board no longer exists (it may have been archived or deleted).");

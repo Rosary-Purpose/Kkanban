@@ -41,8 +41,15 @@ pub struct Alarm {
 pub fn claim_app_id() {
     use windows::core::HSTRING;
     use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID));
+        // Clicking a notification while kkanban is already running starts a
+        // second copy, which hands the link over and exits (single-instance
+        // plugin). Windows gave that second copy - not the running one - the
+        // right to come to the front, so without passing it on, the running
+        // window's set_focus only flashes its taskbar button.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
 }
 
@@ -192,16 +199,17 @@ pub fn sync_due_alarms(alarms: Vec<Alarm>) -> Result<(), String> {
 
 // An ordinary notification shown right now (the "notifications are on"
 // confirmation, the test button, missed notifications, Pomodoro session
-// ends). With a url, clicking it opens that kkanban:// link.
+// ends). Clicking it opens that kkanban:// link - with no url, plain
+// kkanban://open, which just brings the window forward. A toast without a
+// protocol launch does nothing at all when clicked (Windows would need a
+// COM activator kkanban doesn't have).
 #[tauri::command]
 pub fn show_notification(title: String, body: String, silent: bool, url: Option<String>) -> Result<(), String> {
     #[cfg(windows)]
     {
         let audio = if silent { r#"<audio silent="true"/>"# } else { "" };
-        let launch = match &url {
-            Some(u) => format!(r#" launch="{}" activationType="protocol""#, xml_escape(u)),
-            None => String::new(),
-        };
+        let url = url.unwrap_or_else(|| "kkanban://open".into());
+        let launch = format!(r#" launch="{}" activationType="protocol""#, xml_escape(&url));
         let xml = format!(
             r#"<toast{}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}</toast>"#,
             launch,
