@@ -2310,6 +2310,59 @@ input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webk
 }
 #pomo-persist-settings-row input[type="checkbox"] { margin: 0; cursor: pointer; }
 
+/* Sound volume: the same control sits in the timer panel and in Settings.
+   The value has a fixed width so the slider never resizes as it changes. */
+.pomo-volume { display: flex; align-items: center; gap: 8px; }
+#pomo-volume-panel {
+  margin-bottom: 12px;
+  padding: 3px 12px 3px 6px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+#pomo-volume-settings { margin-left: -6px; }
+.pomo-volume-mute {
+  flex: none;
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+  background: none; border: none; border-radius: 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.pomo-volume-mute:hover { background: var(--bg-hover-strong); color: var(--text-primary); }
+.pomo-volume-mute svg { width: 17px; height: 17px; }
+.pomo-volume-x, .pomo-volume.is-muted .pomo-volume-waves { display: none; }
+.pomo-volume.is-muted .pomo-volume-x { display: inline; }
+.pomo-volume.is-muted .pomo-volume-mute { color: var(--text-faint); }
+.pomo-volume-slider {
+  --pomo-volume: 100%;
+  flex: 1; min-width: 0; height: 28px; margin: 0;
+  -webkit-appearance: none; appearance: none;
+  background: none;
+  cursor: pointer;
+}
+.pomo-volume-slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent) var(--pomo-volume), var(--border-color) 0);
+}
+.pomo-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px; height: 14px; margin-top: -5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.2), 0 1px 3px rgba(0,0,0,0.35);
+}
+.pomo-volume-slider:focus { outline: none; }
+.pomo-volume-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent); }
+.pomo-volume-value {
+  flex: none; width: 36px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
 #pomodoro-session-count { font-size: 12px; color: var(--text-muted); margin-bottom: 14px; }
 
 #pomodoro-controls { display: flex; gap: 8px; justify-content: center; }

@@ -7,6 +7,13 @@
 // An entry with no date is the one currently in progress (not built yet).
 export const CHANGELOG = [
   {
+    version: "1.5.4",
+    title: "Pomodoro volume",
+    items: [
+      "Volume slider and mute button for the Pomodoro sounds, in the timer panel and in Settings",
+    ],
+  },
+  {
     version: "1.5.3",
     date: "2026-11-28",
     title: "Notification clicks",

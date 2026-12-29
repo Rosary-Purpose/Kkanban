@@ -5587,6 +5587,7 @@ function openSettingsPanel() {
   document.getElementById("settings-overlay").classList.remove("hidden");
   renderAppearanceControls();
   renderNotificationSettings();
+  renderPomoVolume();
   renderCompleteColumnSettings();
   const pathBox = document.getElementById("settings-data-path");
   pathBox.textContent = "Loading...";
@@ -10229,10 +10230,54 @@ function playPomoSound(key) {
   const audio = POMO_SOUNDS[key];
   if (!audio) return;
   try {
+    audio.volume = pomoVolume() / 100;
     audio.currentTime = 0;
     audio.play().catch(() => {});
   } catch (e) {}
 }
+
+// Sound volume, 0-100 (0 = muted). Always saved, independent of "Remember
+// settings" (that's about the plan figures). Data from before this setting
+// existed has no value and plays at full volume, as it always did.
+function pomoVolume() {
+  const v = appData.pomodoroVolume;
+  return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 100;
+}
+function setPomoVolume(v) {
+  appData.pomodoroVolume = v;
+  if (v > 0) appData.pomodoroVolumeBeforeMute = v;
+  // Also applies to a sound that's already playing.
+  Object.values(POMO_SOUNDS).forEach((audio) => { audio.volume = v / 100; });
+  renderPomoVolume();
+}
+// The timer panel and Settings each have a copy of the control.
+function renderPomoVolume() {
+  const v = pomoVolume();
+  document.querySelectorAll(".pomo-volume").forEach((wrap) => {
+    const slider = wrap.querySelector(".pomo-volume-slider");
+    slider.value = String(v);
+    slider.style.setProperty("--pomo-volume", `${v}%`);
+    wrap.querySelector(".pomo-volume-value").textContent = `${v}%`;
+    wrap.classList.toggle("is-muted", v === 0);
+    const mute = wrap.querySelector(".pomo-volume-mute");
+    mute.title = v === 0 ? "Unmute" : "Mute";
+    mute.setAttribute("aria-label", mute.title);
+  });
+}
+document.querySelectorAll(".pomo-volume").forEach((wrap) => {
+  const slider = wrap.querySelector(".pomo-volume-slider");
+  slider.addEventListener("input", () => setPomoVolume(Number(slider.value)));
+  // On release: save, and play a sample at the new level.
+  slider.addEventListener("change", () => {
+    saveBoard();
+    if (pomoVolume() > 0) playPomoSound("pauseResume");
+  });
+  wrap.querySelector(".pomo-volume-mute").addEventListener("click", () => {
+    setPomoVolume(pomoVolume() > 0 ? 0 : appData.pomodoroVolumeBeforeMute || 100);
+    saveBoard();
+    if (pomoVolume() > 0) playPomoSound("pauseResume");
+  });
+});
 
 const POMO_MIN_SECONDS = 5;
 const POMO_MAX_SECONDS = 90 * 60;
@@ -10674,6 +10719,7 @@ document.getElementById("btn-pomodoro").addEventListener("mouseleave", scheduleP
 
 function openPomodoroPanel() {
   hidePomoHoverPopover();
+  renderPomoVolume();
   renderPomodoro(true);
   document.getElementById("pomodoro-overlay").classList.remove("hidden");
 }
