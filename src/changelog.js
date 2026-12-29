@@ -8,6 +8,7 @@
 export const CHANGELOG = [
   {
     version: "1.5.4",
+    date: "2026-12-29",
     title: "Pomodoro volume",
     items: [
       "Volume slider and mute button for the Pomodoro sounds, in the timer panel and in Settings",
